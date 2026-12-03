@@ -1,0 +1,20 @@
+# WinPython & virtual environments
+WPy64-313180/
+venv/
+.venv/
+
+# Installers & binaries
+*.exe
+*.msi
+*.msix
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+pyc_backup/
+
+# Logs & backups
+logs/
+backups/
+*.log
