@@ -1,26 +1,31 @@
 import json
 from datetime import datetime
 import streamlit as st
-import streamlit.components.v1 as components
-from auth import get_user_scope
+from auth import get_user_scope, has_permission
 from database import cached_query_rows, get_db_mtime
-from utils import QUARTERS_LIST, format_date_ar
+from utils import QUARTERS_LIST, format_date_ar, clean_text
 
 
 def _matches_scope(row_fac: str, row_dept: str, scope: dict) -> bool:
     if not scope.get("is_restricted"):
         return True
-    s_fac = str(scope.get("factory") or "").strip().lower()
-    s_dept = str(scope.get("department") or "").strip().lower()
-    r_fac = str(row_fac or "").strip().lower()
-    r_dept = str(row_dept or "").strip().lower()
+    s_fac = clean_text(scope.get("factory") or "").lower()
+    s_dept = clean_text(scope.get("department") or "").lower()
+    if not s_dept:
+        return False
+    r_fac = clean_text(row_fac or "").lower()
+    r_dept = clean_text(row_dept or "").lower()
 
-    fac_ok = (not s_fac) or (s_fac in ("الكل", "all")) or (not r_fac) or (r_fac == s_fac)
-    dept_ok = (not s_dept) or (r_dept == s_dept)
+    fac_ok = (not s_fac) or (s_fac in ("الكل", "all")) or (r_fac == s_fac)
+    dept_ok = r_dept == s_dept
     return fac_ok and dept_ok
 
 
 def render_tab_dashboard(conn):
+    if not has_permission("view_dashboard"):
+        st.error("⛔ غير مصرح لك بعرض لوحة المؤشرات التنفيذية.")
+        return
+
     today_dt = datetime.now().date()
     curr_year = today_dt.year
     mtime = get_db_mtime()
@@ -43,6 +48,7 @@ def render_tab_dashboard(conn):
         sched_rows = [r for r in sched_rows if _matches_scope(r.get("factory"), r.get("department"), scope)]
         arch_rows = [r for r in arch_rows if _matches_scope(r.get("factory_name"), r.get("department"), scope)]
         depts_rows = [r for r in depts_rows if _matches_scope(r.get("factory"), r.get("department"), scope)]
+        auds_rows = []
 
     wf_map = {r["unique_key"]: r["workflow_status"] for r in hdrs_rows if r.get("unique_key")}
     sig_map = {r["unique_key"]: r["sig_cnt"] for r in sigs_rows if r.get("unique_key")}
@@ -264,7 +270,7 @@ body {{
             </div>
             <div>
                 <h1 id="app-title" class="text-xl sm:text-2xl font-black text-white tracking-wide">
-                    لوحة تحكم تحليلات المراجعة الداخلية التنفيذية (IMS)
+                    منصة المراجعة الداخلية
                 </h1>
                 <p id="app-subtitle" class="text-xs sm:text-sm text-slate-400 font-medium">
                     باك لاين & فيرست — مؤشرات الامتثال، الأداء الزمني، وحوكمة ISO 19011
@@ -403,11 +409,10 @@ body {{
             <div>
                 <div class="flex items-center justify-between mb-3">
                     <div>
-                        <h3 id="ch-title-trend" class="text-base font-bold text-white">التطور الزمني للمراجعات وحالات عدم المطابقة</h3>
-                        <p id="ch-sub-trend" class="text-xs text-slate-400">تتبع شهري لحجم البنود المطابقة وحالات عدم المطابقة المرصودة</p>
+                        <h3 id="ch-title-trend" class="text-base font-bold text-white">التطور الزمني لحالات عدم المطابقة</h3>
+                        <p id="ch-sub-trend" class="text-xs text-slate-400">تتبع شهري لحالات عدم المطابقة المرصودة عبر شهور السنة</p>
                     </div>
                     <div class="flex items-center gap-3 text-xs">
-                        <span class="flex items-center gap-1.5 text-slate-300"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span><span id="leg-comp">مطابق</span></span>
                         <span class="flex items-center gap-1.5 text-slate-300"><span class="w-3 h-3 rounded-full bg-rose-500 inline-block"></span><span id="leg-nc">غير مطابق</span></span>
                     </div>
                 </div>
@@ -415,7 +420,6 @@ body {{
             </div>
             <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex justify-between items-center text-xs text-slate-400">
                 <span id="trend-foot-1"><i class="fa-solid fa-circle-info text-emerald-400 ml-1"></i> مراقبة استقرار العمليات عبر شهور السنة</span>
-                <span id="trend-foot-2">ISO 9001 / 14001 / 45001</span>
             </div>
         </div>
 
@@ -654,7 +658,7 @@ function escapeHtml(str) {{
 const I18N = {{
     ar: {{
         langLabel: 'English',
-        appTitle: 'لوحة تحكم تحليلات المراجعة الداخلية التنفيذية (IMS)',
+        appTitle: 'منصة المراجعة الداخلية',
         appSubtitle: 'باك لاين & فيرست — مؤشرات الامتثال، الأداء الزمني، وحوكمة ISO 19011',
         themeDark: 'الوضع المظلم',
         themeLight: 'الوضع المضيء',
@@ -676,9 +680,8 @@ const I18N = {{
         kpi3: 'حالات عدم المطابقة',
         kpi4: 'الالتزام بالجدول الزمني',
         kpi5: 'اكتمال التوقيعات الرقمية',
-        chTrendT: 'التطور الزمني للمراجعات وحالات عدم المطابقة',
-        chTrendS: 'تتبع شهري لحجم البنود المطابقة وحالات عدم المطابقة المرصودة',
-        legComp: 'مطابق',
+        chTrendT: 'التطور الزمني لحالات عدم المطابقة',
+        chTrendS: 'تتبع شهري لحالات عدم المطابقة المرصودة عبر شهور السنة',
         legNc: 'غير مطابق',
         trendFoot1: 'مراقبة استقرار العمليات عبر شهور السنة',
         chAudT: 'نسبة مساهمة المراجعين',
@@ -750,9 +753,8 @@ const I18N = {{
         kpi3: 'Non-Conformities (NC)',
         kpi4: 'Schedule SLA Adherence',
         kpi5: 'Digital Sign-Off Rate',
-        chTrendT: 'Monthly Audit & Non-Conformity Trend',
-        chTrendS: 'Monthly tracking of compliant items vs. recorded non-conformities',
-        legComp: 'Compliant',
+        chTrendT: 'Monthly Non-Conformity Trend',
+        chTrendS: 'Monthly tracking of recorded non-conformities',
         legNc: 'Non-Compliant',
         trendFoot1: 'Monitoring process stability across fiscal months',
         chAudT: 'Auditor Contribution Share',
@@ -1000,8 +1002,7 @@ function initCharts() {{
         data: {{
             labels: MONTHS_AR,
             datasets: [
-                {{ label: 'مطابق', data: Array(12).fill(0), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)', fill: true, tension: 0.35, borderWidth: 3 }},
-                {{ label: 'غير مطابق', data: Array(12).fill(0), borderColor: '#f43f5e', backgroundColor: 'rgba(244,63,94,0.12)', fill: true, tension: 0.35, borderWidth: 2.5 }}
+                {{ label: 'غير مطابق', data: Array(12).fill(null), borderColor: '#f43f5e', backgroundColor: 'rgba(244,63,94,0.16)', fill: true, tension: 0.35, spanGaps: true, borderWidth: 3, pointRadius: 5, pointHoverRadius: 7, pointBackgroundColor: '#f43f5e', pointBorderColor: '#0f172a', pointBorderWidth: 2 }}
             ]
         }},
         options: {{
@@ -1009,7 +1010,7 @@ function initCharts() {{
             plugins: {{ legend: {{ display: false }} }},
             scales: {{
                 x: {{ grid: {{ color: gridColor }}, ticks: {{ color: textColor, font: {{ family: 'Cairo' }} }} }},
-                y: {{ beginAtZero: true, grid: {{ color: gridColor }}, ticks: {{ color: textColor, precision: 0 }} }}
+                y: {{ beginAtZero: true, suggestedMax: 5, grid: {{ color: gridColor }}, ticks: {{ color: textColor, stepSize: 1, precision: 0 }} }}
             }}
         }}
     }});
@@ -1052,11 +1053,12 @@ function initCharts() {{
             datasets: [{{ label: 'حالات عدم المطابقة', data: [], backgroundColor: 'rgba(244,63,94,0.85)', borderRadius: 6 }}]
         }},
         options: {{
+            indexAxis: 'y',
             responsive: true, maintainAspectRatio: false,
             plugins: {{ legend: {{ display: false }} }},
             scales: {{
-                x: {{ grid: {{ display: false }}, ticks: {{ color: textColor, font: {{ family: 'Cairo', weight: 'bold' }} }} }},
-                y: {{ beginAtZero: true, grid: {{ color: gridColor }}, ticks: {{ color: textColor, precision: 0 }} }}
+                x: {{ beginAtZero: true, grid: {{ color: gridColor }}, ticks: {{ color: textColor, stepSize: 1, precision: 0 }} }},
+                y: {{ grid: {{ display: false }}, ticks: {{ color: textColor, font: {{ family: 'Cairo', weight: 'bold', size: 11 }} }} }}
             }}
         }}
     }});
@@ -1066,19 +1068,15 @@ function updateCharts() {{
     if (!charts.trend) return;
     const isAr = currentLang === 'ar';
 
-    const mComp = Array(12).fill(0);
     const mNc = Array(12).fill(0);
     filteredArch.forEach(r => {{
         if (r.month >= 1 && r.month <= 12) {{
-            if (r.verification === 'مطابق') mComp[r.month - 1]++;
             if (r.verification === 'غير مطابق') mNc[r.month - 1]++;
         }}
     }});
     charts.trend.data.labels = isAr ? MONTHS_AR : MONTHS_EN;
-    charts.trend.data.datasets[0].label = isAr ? 'مطابق' : 'Compliant';
-    charts.trend.data.datasets[1].label = isAr ? 'غير مطابق' : 'Non-Compliant';
-    charts.trend.data.datasets[0].data = mComp;
-    charts.trend.data.datasets[1].data = mNc;
+    charts.trend.data.datasets[0].label = isAr ? 'غير مطابق' : 'Non-Compliant';
+    charts.trend.data.datasets[0].data = mNc.map(v => (v > 0 ? v : null));
     charts.trend.update();
 
     const audMap = {{}};
@@ -1262,7 +1260,6 @@ function toggleLanguage() {{
 
     document.getElementById('ch-title-trend').innerText = t.chTrendT;
     document.getElementById('ch-sub-trend').innerText = t.chTrendS;
-    document.getElementById('leg-comp').innerText = t.legComp;
     document.getElementById('leg-nc').innerText = t.legNc;
     document.getElementById('trend-foot-1').innerHTML = `<i class="fa-solid fa-circle-info text-emerald-400 ${{isAr ? 'ml-1' : 'mr-1'}}"></i> ${{escapeHtml(t.trendFoot1)}}`;
 
@@ -1352,4 +1349,4 @@ window.onload = function() {{
 </body>
 </html>'''
 
-    components.html(html_code, height=2350, scrolling=True)
+    st.iframe(html_code, height=2350, alt="لوحة المؤشرات التنفيذية التفاعلية")

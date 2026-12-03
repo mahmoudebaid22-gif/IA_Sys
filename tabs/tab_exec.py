@@ -12,7 +12,9 @@ from database import (
     log_system_event,
 )
 from auth import get_current_user, has_permission, get_user_scope, ROLE_LABELS_AR
+from email_notifier import notify_f02_approved, notify_audit_closed_with_capa, _get_smtp_config
 from logger_setup import sys_logger
+from tabs.tab_qualifications import find_auditor_row_by_name, render_single_auditor_dossier
 from utils import (
     QUARTERS_LIST,
     make_plan_key,
@@ -353,11 +355,25 @@ def sync_draft_and_save_signature(
     capa_date_agreed: str, capa_alt_date: str, capa_delay_reason: str,
     edited_df: pd.DataFrame,
     f_code: str, r_key: str, signer_info: dict, sig_date_obj,
-    can_write_audit_body: bool = True
+    can_write_audit_body: bool = True,
+    delegation_note: str = "",
 ):
     """حفظ المسودة كاملة ومزامنة الـ CAPA ثم اعتماد التوقيع مع البصمة الرقمية SHA-256."""
     cur_wf = check_audit_workflow_state(conn, unique_key)
-    wf_to_save = "CLOSE" if cur_wf == "CLOSE" else "OPEN"
+    if cur_wf == "CLOSE":
+        raise PermissionError("🔒 لا يمكن تعديل المراجعة أو توقيعاتها بعد الاعتماد النهائي (CLOSE).")
+
+    curr_u = get_current_user() or {}
+    if not curr_u or curr_u.get("id") is None or int(signer_info.get("id", -1)) != int(curr_u.get("id", -2)):
+        raise PermissionError("⛔ عدم تطابق هوية الموقّع مع المستخدم النشط في الجلسة.")
+    if clean_text(signer_info.get("full_name", "")) != clean_text(curr_u.get("full_name", "")):
+        raise PermissionError("⛔ عدم تطابق اسم الموقّع مع الحساب النشط.")
+
+    eligible, elig_err = _is_role_eligible_for_slot(curr_u, r_key, factory, dept)
+    if not eligible:
+        raise PermissionError(elig_err)
+
+    wf_to_save = "OPEN"
     lead_name = team_records[0]["full_name"] if team_records else ""
     audit_date_str = audit_date.strftime("%Y-%m-%d")
 
@@ -383,7 +399,7 @@ def sync_draft_and_save_signature(
             unreviewed_items, checklist_notes, capa_cnt, date_agreed, alt_date,
             capa_date_agreed, capa_alt_date, capa_delay_reason, wf_to_save
         )
-        if cur_wf != "CLOSE" and edited_df is not None:
+        if edited_df is not None:
             _save_archive_rows(
                 cur, unique_key, factory, audit_type, dept, audit_num,
                 audit_date_str, auditee_name, qa_manager, lead_name, edited_df, wf_to_save
@@ -412,7 +428,7 @@ def sync_draft_and_save_signature(
     conn.commit()
     clear_db_cache()
 
-    curr_u = get_current_user() or {}
+    del_txt = f" | تفويض: {delegation_note}" if delegation_note else ""
     log_system_event(
         conn,
         username=curr_u.get("username", ""),
@@ -420,12 +436,18 @@ def sync_draft_and_save_signature(
         role=curr_u.get("role", ""),
         action="SIGN_FORM",
         target=f"{unique_key}:{f_code}:{r_key}",
-        details=f"توقيع إلكتروني باسم ({signer_info['full_name']}) على {f_code} ({r_key})"
+        details=f"توقيع إلكتروني باسم ({signer_info['full_name']}) على {f_code} ({r_key}){del_txt}"
     )
     sys_logger.info(f"SIGN_FORM: uk={unique_key} form={f_code} role={r_key} signer={signer_info['full_name']} by_session={curr_u.get('username')}")
 
 
 def save_single_signature(conn, unique_key: str, f_code: str, r_key: str, signer_info: dict, sig_date_obj, payload_hash: str = ""):
+    if check_audit_workflow_state(conn, unique_key) == "CLOSE":
+        raise PermissionError("🔒 لا يمكن تعديل التوقيعات لمراجعة مغلقة (CLOSE).")
+    curr_u = get_current_user() or {}
+    if not curr_u or curr_u.get("id") is None or int(signer_info.get("id", -1)) != int(curr_u.get("id", -2)):
+        raise PermissionError("⛔ عدم تطابق هوية الموقّع مع المستخدم النشط في الجلسة.")
+
     now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sig_dt_str = sig_date_obj.strftime("%Y-%m-%d")
     conn.execute("""
@@ -446,28 +468,47 @@ def save_single_signature(conn, unique_key: str, f_code: str, r_key: str, signer
 
 
 def _section_header(num_badge: str, title: str, subtitle: str = ""):
-    sub_html = f'<span style="font-size: 12.5px; color: #94A3B8; margin-right: 10px;">{subtitle}</span>' if subtitle else ""
+    safe_badge = html.escape(str(num_badge or ""), quote=True)
+    safe_title = html.escape(str(title or ""), quote=True)
+    safe_sub = html.escape(str(subtitle or ""), quote=True)
+    sub_html = f'<span style="font-size: 12.5px; color: #94A3B8; margin-right: 10px;">{safe_sub}</span>' if subtitle else ""
     st.markdown(f"""<div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-<span style="background: linear-gradient(135deg, #059669 0%, #10B981 100%); color: #FFFFFF; font-weight: 900; font-size: 13px; padding: 3px 10px; border-radius: 7px;">{num_badge}</span>
-<span style="font-size: 16px; font-weight: 800; color: #FFFFFF;">{title}</span>
+<span style="background: linear-gradient(135deg, #059669 0%, #10B981 100%); color: #FFFFFF; font-weight: 900; font-size: 13px; padding: 3px 10px; border-radius: 7px;">{safe_badge}</span>
+<span style="font-size: 16px; font-weight: 800; color: #FFFFFF;">{safe_title}</span>
 {sub_html}
 </div>""", unsafe_allow_html=True)
 
 
 def _render_capa_management_section(conn, unique_key: str, selected_factory: str, selected_dept: str):
     """القسم 07: وحدة متابعة الـ CAPA والتحقق من الفعالية والأدلة المصورة المضغوطة."""
+    if not has_permission("manage_capa"):
+        return
+
     curr_u = get_current_user() or {}
-    u_role = str(curr_u.get("role", "auditee")).lower()
-    can_verify_voe = u_role in ("admin", "quality_manager", "auditor")
+    u_role = str(curr_u.get("role", "auditee")).lower().strip()
+    user_scope = get_user_scope()
+    is_restricted = bool(user_scope.get("is_restricted"))
+    scope_fac = clean_text(user_scope.get("factory") or "")
+    scope_dept = clean_text(user_scope.get("department") or "")
+
+    can_verify_voe = (u_role in ("admin", "quality_manager", "auditor")) and (not is_restricted)
 
     with st.container(border=True):
         _section_header("07", "متابعة الإجراءات التصحيحية (CAPA) والأدلة الميدانية المصورة", "Root Cause • VoE • Compressed Evidence")
 
+        if is_restricted and not scope_dept:
+            st.warning("⚠️ حسابك مقيد كجهة مراجع عليها بدون إدارة محددة، لذا لا يمكن عرض بنود الـ CAPA.")
+            return
+
         scope_col1, scope_col2 = st.columns([1.8, 1.2])
         with scope_col1:
+            if is_restricted:
+                capa_scope_opts = ["المراجعة الحالية فقط", f"حالات إدارتي ({scope_dept})"]
+            else:
+                capa_scope_opts = ["المراجعة الحالية فقط", f"جميع حالات مصنع ({selected_factory})", "كافة المصانع"]
             capa_scope = st.radio(
                 "نطاق عرض حالات عدم المطابقة:",
-                ["المراجعة الحالية فقط", f"جميع حالات مصنع ({selected_factory})", "كافة المصانع"],
+                capa_scope_opts,
                 horizontal=True,
                 key="capa_view_scope",
             )
@@ -483,9 +524,16 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
         if capa_scope == "المراجعة الحالية فقط":
             query += " AND unique_key = ?"
             params.append(unique_key)
-        elif capa_scope.startswith("جميع حالات مصنع"):
-            query += " AND factory = ?"
-            params.append(selected_factory)
+        elif not is_restricted and capa_scope.startswith("جميع حالات مصنع"):
+            query += " AND TRIM(COALESCE(factory, '')) = ?"
+            params.append(clean_text(selected_factory))
+
+        if is_restricted:
+            query += " AND TRIM(COALESCE(department, '')) = ?"
+            params.append(scope_dept)
+            if scope_fac and scope_fac != "الكل":
+                query += " AND TRIM(COALESCE(factory, '')) = ?"
+                params.append(scope_fac)
 
         if status_filter != "الكل":
             query += " AND capa_status = ?"
@@ -517,6 +565,7 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
             c_status = r["capa_status"] or "مفتوح"
             v_status = r["voe_status"] or "لم يتم التحقق"
             badge_icon = "🟢" if c_status == "مغلق" else ("🟡" if c_status == "قيد التنفيذ" else "🔴")
+            is_closed_capa_for_auditee = (not can_verify_voe) and (c_status == "مغلق")
 
             exp_title = f"{badge_icon} [{act_num}] — {r['department']} ({r['clause_ref'] or 'بند عام'}) | الحالة: {c_status} | VoE: {v_status}"
             with st.expander(exp_title, expanded=(capa_scope == "المراجعة الحالية فقط" and c_status != "مغلق")):
@@ -528,11 +577,13 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                         "تحليل السبب الجذري (Root Cause):",
                         value=r["root_cause"] or "",
                         height=85,
+                        disabled=is_closed_capa_for_auditee,
                         key=f"capa_rc_{cid}",
                     )
                     resp_in = st.text_input(
                         "المسؤول عن التنفيذ:",
                         value=r["responsible_person"] or "",
+                        disabled=is_closed_capa_for_auditee,
                         key=f"capa_resp_{cid}",
                     )
                     st_opts = ["مفتوح", "قيد التنفيذ", "مغلق"] if can_verify_voe else ["مفتوح", "قيد التنفيذ"]
@@ -543,7 +594,7 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                         "حالة الإجراء التصحيحي:",
                         st_opts,
                         index=st_idx,
-                        disabled=(not can_verify_voe and c_status == "مغلق"),
+                        disabled=is_closed_capa_for_auditee,
                         key=f"capa_st_{cid}",
                     )
 
@@ -552,12 +603,14 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                         "الإجراء التصحيحي / الوقائي المنفذ (Corrective Action):",
                         value=r["corrective_action"] or "",
                         height=85,
+                        disabled=is_closed_capa_for_auditee,
                         key=f"capa_ca_{cid}",
                     )
                     due_in = st.text_input(
                         "تاريخ الاستحقاق (Due Date):",
                         value=r["due_date"] or "",
                         placeholder="YYYY-MM-DD",
+                        disabled=is_closed_capa_for_auditee,
                         key=f"capa_due_{cid}",
                     )
                     voe_opts = ["لم يتم التحقق", "فعال", "غير فعال"]
@@ -581,98 +634,180 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                     "📎 إرفاق صور الأدلة الميدانية للإغلاق (تُضغط وتُحفظ تلقائياً):",
                     type=["png", "jpg", "jpeg", "webp"],
                     accept_multiple_files=True,
+                    disabled=is_closed_capa_for_auditee,
                     key=f"capa_files_{cid}",
                 )
 
                 try:
                     existing_paths = json.loads(r["evidence_paths_json"] or "[]")
+                    if not isinstance(existing_paths, list):
+                        existing_paths = []
                 except Exception:
                     existing_paths = []
 
-                if existing_paths:
-                    st.caption(f"🖼️ الأدلة المرفقة المحفوظة ({len(existing_paths)} صورة):")
-                    img_cols = st.columns(min(4, len(existing_paths)))
-                    for idx_img, rel_p in enumerate(existing_paths):
-                        full_img_p = os.path.join(BASE_DIR, rel_p)
-                        if os.path.exists(full_img_p):
-                            with img_cols[idx_img % 4]:
-                                st.image(full_img_p, caption=os.path.basename(rel_p), use_container_width=True)
+                valid_img_entries = []
+                missing_img_names = []
+                for rel_p in existing_paths:
+                    safe_full = _resolve_safe_evidence_path(rel_p)
+                    if safe_full:
+                        valid_img_entries.append((rel_p, safe_full))
+                    elif str(rel_p or "").strip():
+                        missing_img_names.append(os.path.basename(str(rel_p)))
 
-                if st.button(f"💾 حفظ تحديثات الإجراء ({act_num})", key=f"save_capa_btn_{cid}", type="primary"):
-                    if not can_verify_voe and capa_st_in == "مغلق":
-                        st.error("⛔ إغلاق حالة CAPA نهائياً واعتماد الفعالية (VoE) متاح لفريق الجودة والمراجعين فقط.")
-                        st.stop()
+                if valid_img_entries:
+                    st.caption(f"🖼️ الأدلة المرفقة المحفوظة ({len(valid_img_entries)} صورة متاحة على القرص):")
+                    img_cols = st.columns(min(4, len(valid_img_entries)))
+                    for idx_img, (rel_p, full_img_p) in enumerate(valid_img_entries):
+                        with img_cols[idx_img % 4]:
+                            st.image(full_img_p, caption=os.path.basename(str(rel_p)), width="stretch")
 
-                    if capa_st_in == "مغلق" and voe_st_in != "فعال":
-                        st.warning("⚠️ يُنصح بتعيين حالة التحقق من الفعالية (VoE) إلى (فعال) عند إغلاق الإجراء نهائياً.")
+                if missing_img_names:
+                    st.warning(f"⚠️ تنبيه: تعذّر العثور على ({len(missing_img_names)}) ملف دليل مصور على القرص: {', '.join(missing_img_names)}")
 
-                    updated_paths = list(existing_paths)
-                    if uploaded_imgs:
-                        for uf in uploaded_imgs:
-                            saved_rel = compress_and_save_evidence(r["unique_key"] or unique_key, cid, uf)
-                            updated_paths.append(saved_rel)
+                if not is_closed_capa_for_auditee:
+                    if st.button(f"💾 حفظ تحديثات الإجراء ({act_num})", key=f"save_capa_btn_{cid}", type="primary"):
+                        if not has_permission("manage_capa"):
+                            st.error("⛔ غير مصرح لك بتحديث إجراءات CAPA.")
+                            st.stop()
 
-                    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    conn.execute("""
-                        UPDATE capa_actions
-                        SET root_cause = ?, corrective_action = ?, responsible_person = ?,
-                            due_date = ?, capa_status = ?, voe_status = ?, voe_notes = ?,
-                            evidence_paths_json = ?, updated_at = ?
-                        WHERE id = ?
-                    """, (
-                        root_cause_in, corr_act_in, resp_in, due_in,
-                        capa_st_in, voe_st_in, voe_notes_in,
-                        json.dumps(updated_paths, ensure_ascii=False), now_ts, cid
-                    ))
-                    conn.commit()
-                    clear_db_cache()
-                    log_system_event(
-                        conn,
-                        username=curr_u.get("username", ""),
-                        full_name=curr_u.get("full_name", ""),
-                        role=u_role,
-                        action="UPDATE_CAPA",
-                        target=f"{act_num} ({r['department']})",
-                        details=f"تحديث CAPA إلى ({capa_st_in}) | VoE: ({voe_st_in}) | مرفقات: {len(updated_paths)}"
-                    )
-                    sys_logger.info(f"UPDATE_CAPA: action={act_num} status={capa_st_in} voe={voe_st_in} by={curr_u.get('username')}")
-                    st.success(f"✅ تم حفظ تحديثات الإجراء ({act_num}) بنجاح.")
-                    st.rerun()
+                        db_row = conn.execute("SELECT * FROM capa_actions WHERE id = ?", (cid,)).fetchone()
+                        if not db_row:
+                            st.error("❌ لم يتم العثور على سجل CAPA المطلوب.")
+                            st.stop()
+
+                        if is_restricted:
+                            if clean_text(db_row["department"]) != scope_dept or (
+                                scope_fac and scope_fac != "الكل" and clean_text(db_row["factory"]) != scope_fac
+                            ):
+                                st.error("⛔ غير مصرح لك بتعديل إجراء CAPA خارج نطاق إدارتك.")
+                                st.stop()
+
+                        if not can_verify_voe:
+                            if str(db_row["capa_status"] or "").strip() == "مغلق":
+                                st.error("⛔ لا يمكن تعديل إجراء CAPA بعد إغلاقه نهائياً.")
+                                st.stop()
+                            if capa_st_in == "مغلق":
+                                st.error("⛔ إغلاق حالة CAPA نهائياً واعتماد الفعالية (VoE) متاح لفريق الجودة والمراجعين فقط.")
+                                st.stop()
+
+                        due_ok, due_norm = _parse_due_date_strict(due_in)
+                        if not due_ok:
+                            st.error("❌ صيغة تاريخ الاستحقاق غير صحيحة. استخدم الصيغة YYYY-MM-DD.")
+                            st.stop()
+
+                        save_voe_st = voe_st_in if can_verify_voe else (db_row["voe_status"] or "لم يتم التحقق")
+                        save_voe_notes = voe_notes_in if can_verify_voe else (db_row["voe_notes"] or "")
+
+                        if capa_st_in == "مغلق" and save_voe_st != "فعال":
+                            st.warning("⚠️ يُنصح بتعيين حالة التحقق من الفعالية (VoE) إلى (فعال) عند إغلاق الإجراء نهائياً.")
+
+                        try:
+                            base_paths = json.loads(db_row["evidence_paths_json"] or "[]")
+                            if not isinstance(base_paths, list):
+                                base_paths = []
+                        except Exception:
+                            base_paths = []
+
+                        updated_paths = list(base_paths)
+                        if uploaded_imgs:
+                            for uf in uploaded_imgs:
+                                saved_rel = compress_and_save_evidence(db_row["unique_key"] or unique_key, cid, uf)
+                                updated_paths.append(saved_rel)
+
+                        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        conn.execute("""
+                            UPDATE capa_actions
+                            SET root_cause = ?, corrective_action = ?, responsible_person = ?,
+                                due_date = ?, capa_status = ?, voe_status = ?, voe_notes = ?,
+                                evidence_paths_json = ?, updated_at = ?
+                            WHERE id = ?
+                        """, (
+                            root_cause_in, corr_act_in, resp_in, due_norm,
+                            capa_st_in, save_voe_st, save_voe_notes,
+                            json.dumps(updated_paths, ensure_ascii=False), now_ts, cid
+                        ))
+                        conn.commit()
+                        clear_db_cache()
+                        log_system_event(
+                            conn,
+                            username=curr_u.get("username", ""),
+                            full_name=curr_u.get("full_name", ""),
+                            role=u_role,
+                            action="UPDATE_CAPA",
+                            target=f"{act_num} ({db_row['department']})",
+                            details=f"تحديث CAPA إلى ({capa_st_in}) | VoE: ({save_voe_st}) | مرفقات: {len(updated_paths)}"
+                        )
+                        sys_logger.info(f"UPDATE_CAPA: action={act_num} status={capa_st_in} voe={save_voe_st} by={curr_u.get('username')}")
+                        st.success(f"✅ تم حفظ تحديثات الإجراء ({act_num}) بنجاح.")
+                        st.rerun()
 
 
 def render_tab_exec(conn):
+    if not (has_permission("exec_audit") or has_permission("manage_capa")):
+        st.error("⛔ غير مصرح لك بالوصول إلى شاشة التنفيذ والتوقيعات.")
+        return
+
     curr_u = get_current_user() or {}
     u_name = curr_u.get("username", "unknown")
     u_fname = curr_u.get("full_name", "غير معروف")
-    u_role = str(curr_u.get("role", "auditee")).lower()
+    u_role = str(curr_u.get("role", "auditee")).lower().strip()
+
+    user_scope = get_user_scope()
+    is_restricted = bool(user_scope.get("is_restricted"))
+    scope_factory = clean_text(user_scope.get("factory") or "")
+    scope_dept = clean_text(user_scope.get("department") or "")
 
     # المراجع عليه يملك حق الرد على CAPA والتوقيع كمراجع عليه، لكن لا يعدّل أسئلة الفحص أو يغلق المراجعة
-    is_auditor_or_above = u_role in ("admin", "quality_manager", "auditor")
+    is_auditor_or_above = (u_role in ("admin", "quality_manager", "auditor")) and (not is_restricted) and has_permission("exec_audit")
 
     today_dt = datetime.now().date()
     curr_year = today_dt.year
     curr_q_name = get_current_quarter_name(today_dt.month)
 
     active_plan = st.session_state.get("active_schedule_item", None)
+    if is_restricted and active_plan:
+        ap_fac = clean_text(active_plan.get("factory") or "")
+        ap_dept = clean_text(active_plan.get("department") or "")
+        fac_mismatch = bool(scope_factory and scope_factory != "الكل" and ap_fac != scope_factory)
+        dept_mismatch = (not scope_dept) or (ap_dept != scope_dept)
+        if fac_mismatch or dept_mismatch:
+            active_plan = None
+            st.session_state.pop("active_schedule_item", None)
 
-    if not is_auditor_or_above:
+    if is_restricted:
+        st.info(
+            f"🔒 وضع العزل المؤسسي (**{ROLE_LABELS_AR.get(u_role, u_role)}**): النطاق مقيد بمصنع "
+            f"**{scope_factory or 'المخصص'}** وإدارة **{scope_dept or 'غير محددة'}** فقط — "
+            f"يمكنك الاطلاع على بنود الفحص واعتماد توقيع (المراجع عليه) وتحديث ردود الـ CAPA في القسم 07."
+        )
+    elif not is_auditor_or_above:
         st.info(f"ℹ️ صلاحيتك الحالية (**{ROLE_LABELS_AR.get(u_role, u_role)}**): يمكنك مراجعة بنود الفحص، اعتماد التوقيع كـ (مراجع عليه)، وتحديث إجراءات الـ CAPA والأدلة الميدانية في القسم 07.")
 
     # القسم 1: بيانات المراجعة والتحكم في المسودة
     with st.container(border=True):
         _section_header("01", "بيانات المراجعة والتحكم في المسودة", "OPEN / CLOSE Workflow")
 
-        factories_df = pd.read_sql_query("SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL", conn)
-        factories = factories_df["factory"].tolist() if not factories_df.empty else ["فيرست ورق", "باك لاين"]
-        default_fac_idx = factories.index(active_plan["factory"]) if (active_plan and active_plan.get("factory") in factories) else 0
+        factories_df = pd.read_sql_query(
+            "SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL AND TRIM(factory) != ''",
+            conn,
+        )
+        factories = [clean_text(f) for f in factories_df["factory"].tolist() if clean_text(f)] if not factories_df.empty else ["فيرست ورق", "باك لاين"]
+        if is_restricted:
+            if scope_factory and scope_factory != "الكل":
+                factories = [scope_factory]
+            if not scope_dept:
+                st.warning("⚠️ لم يتم ربط حسابك بإدارة محددة، لذا لا يمكن عرض أي مراجعات.")
+                return
+
+        default_fac_idx = factories.index(clean_text(active_plan["factory"])) if (active_plan and clean_text(active_plan.get("factory")) in factories) else 0
 
         col1, col2, col3, col4, col5 = st.columns([1.0, 1.25, 1.35, 0.85, 0.9])
         with col1:
             selected_factory = st.selectbox("المصنع:", factories, index=default_fac_idx, key="exec_factory")
 
         plans_for_fac = conn.execute(
-            "SELECT plan_key, plan_year, plan_quarter, plan_status FROM audit_plans_master WHERE factory = ? ORDER BY plan_year DESC, plan_quarter DESC",
-            (selected_factory,)
+            "SELECT plan_key, plan_year, plan_quarter, plan_status FROM audit_plans_master WHERE TRIM(COALESCE(factory, '')) = ? ORDER BY plan_year DESC, plan_quarter DESC",
+            (clean_text(selected_factory),)
         ).fetchall()
         curr_default_pk = make_plan_key(selected_factory, curr_year, curr_q_name)
 
@@ -685,7 +820,7 @@ def render_tab_exec(conn):
 
         cycle_labels = list(cycle_options.keys())
         default_cycle_idx = 0
-        target_pk = active_plan.get("plan_key") if (active_plan and active_plan.get("factory") == selected_factory) else curr_default_pk
+        target_pk = active_plan.get("plan_key") if (active_plan and clean_text(active_plan.get("factory")) == clean_text(selected_factory)) else curr_default_pk
         for i_c, lbl_c in enumerate(cycle_labels):
             if cycle_options[lbl_c] == target_pk:
                 default_cycle_idx = i_c
@@ -702,11 +837,20 @@ def render_tab_exec(conn):
             params=(curr_plan_key,)
         )
 
+        if is_restricted:
+            dept_mask = sched_curr_df["department"].fillna("").apply(clean_text) == scope_dept
+            if scope_factory and scope_factory != "الكل":
+                dept_mask = dept_mask & (sched_curr_df["factory"].fillna("").apply(clean_text) == scope_factory)
+            sched_curr_df = sched_curr_df[dept_mask].copy()
+
         if sched_curr_df.empty:
-            st.warning(f"⚠️ لا توجد إدارات مدرجة في قائمة توزيع (**{selected_factory} — {selected_cycle_lbl}**). يرجى أولاً إضافة الإدارات في تبويب **(📅 خطة توزيع المراجعين)**.")
+            if is_restricted:
+                st.warning(f"⚠️ لا توجد مراجعة مجدولة لإدارتك (**{scope_dept}**) في (**{selected_factory} — {selected_cycle_lbl}**).")
+            else:
+                st.warning(f"⚠️ لا توجد إدارات مدرجة في قائمة توزيع (**{selected_factory} — {selected_cycle_lbl}**). يرجى أولاً إضافة الإدارات في تبويب **(📅 خطة توزيع المراجعين)**.")
             return
 
-        if plan_meta and str(plan_meta["plan_status"] or "OPEN").upper() != "APPROVED":
+        if plan_meta and str(plan_meta["plan_status"] or "OPEN").upper() != "APPROVED" and not is_restricted:
             st.info(f"ℹ️ ملاحظة: قائمة توزيع **{selected_cycle_lbl}** ما زالت بحالة مسودة (OPEN). يُفضل اعتمادها في التبويب الأول قبل تنفيذ المراجعات.")
 
         depts = sched_curr_df["department"].tolist()
@@ -737,13 +881,82 @@ def render_tab_exec(conn):
         is_closed_permanently = (wf_state == "CLOSE")
         lock_audit_fields = is_closed_permanently or (not is_auditor_or_above)
 
+        safe_uk_html = html.escape(str(unique_key), quote=True)
         if is_closed_permanently:
             st.markdown(f"""<div class="closed-banner">
-🔒 تنبيه: هذه المراجعة (<code>{unique_key}</code>) مُغلقة نهائياً بحالة (CLOSE) ومعتمدة. لا يمكن تعديل بياناتها أو إعادة فتحها.
+🔒 تنبيه: هذه المراجعة (<code>{safe_uk_html}</code>) مُغلقة نهائياً بحالة (CLOSE) ومعتمدة. لا يمكن تعديل بياناتها أو توقيعاتها إلا بصلاحية مدير النظام (Admin) مع توثيق السبب.
 </div>""", unsafe_allow_html=True)
+
+            if u_role == "admin":
+                with st.expander("🔓 صلاحية مدير النظام (Admin): إعادة فتح المراجعة المغلقة للتعديل الاستثنائي"):
+                    st.warning("تحذير حوكمة: إعادة فتح مراجعة مغلقة (CLOSE → OPEN) يتطلب سبباً موثقاً وتأكيد الرمز السري لمدير النظام، وسيتم تسجيل الحدث في سجل التدقيق المركزي.")
+                    reopen_reason = st.text_input(
+                        "سبب إعادة الفتح والتعديل (إلزامي):",
+                        placeholder="مثال: تصحيح تقييم بند أو إعادة اعتماد توقيع بعد مراجعة الجودة",
+                        key=f"reopen_reason_{unique_key}",
+                    )
+                    clear_old_sigs = st.checkbox(
+                        "مسح التوقيعات السابقة لإعادة اعتمادها بعد التعديل (موصى به)",
+                        value=True,
+                        key=f"reopen_clear_sigs_{unique_key}",
+                    )
+                    admin_reopen_pin = st.text_input(
+                        "أدخل الرمز السري (PIN) الخاص بحساب Admin:",
+                        type="password",
+                        key=f"reopen_pin_{unique_key}",
+                    )
+                    if st.button("🔓 تأكيد إعادة فتح المراجعة للتعديل", type="primary", key=f"reopen_btn_{unique_key}"):
+                        if str((get_current_user() or {}).get("role") or "").lower().strip() != "admin":
+                            st.error("⛔ هذه العملية مقتصرة على مدير النظام (Admin) فقط.")
+                            st.stop()
+                        if not reopen_reason.strip():
+                            st.error("❌ يرجى كتابة سبب إعادة الفتح أولاً لتوثيقه في سجل التدقيق.")
+                            st.stop()
+                        ok_pin, _, pin_err = verify_pin_with_lockout(curr_u["id"], admin_reopen_pin, conn=conn)
+                        if not ok_pin:
+                            st.error(pin_err)
+                            st.stop()
+
+                        try:
+                            cur_re = conn.cursor()
+                            cur_re.execute("UPDATE audit_headers SET workflow_status = 'OPEN' WHERE unique_key = ?", (unique_key,))
+                            cur_re.execute("UPDATE audit_archive SET audit_status = 'OPEN' WHERE unique_key = ?", (unique_key,))
+                            if not is_followup_record:
+                                if sched_context.get("id"):
+                                    cur_re.execute(
+                                        "UPDATE audit_schedule SET actual_day = '', actual_date = '', status = 'مخطط' WHERE id = ? OR unique_key = ?",
+                                        (int(sched_context["id"]), unique_key),
+                                    )
+                                else:
+                                    cur_re.execute(
+                                        "UPDATE audit_schedule SET actual_day = '', actual_date = '', status = 'مخطط' WHERE unique_key = ?",
+                                        (unique_key,),
+                                    )
+                            if clear_old_sigs:
+                                cur_re.execute("DELETE FROM audit_signatures WHERE unique_key = ?", (unique_key,))
+                            conn.commit()
+                            clear_db_cache()
+                            log_system_event(
+                                conn,
+                                username=u_name,
+                                full_name=u_fname,
+                                role="admin",
+                                action="REOPEN_CLOSED_AUDIT",
+                                target=unique_key,
+                                details=f"إعادة فتح مراجعة مغلقة (CLOSE -> OPEN) | السبب: {reopen_reason.strip()} | مسح التوقيعات: {'نعم' if clear_old_sigs else 'لا'}"
+                            )
+                            sys_logger.warning(
+                                f"REOPEN_CLOSED_AUDIT: uk={unique_key} clear_sigs={clear_old_sigs} reason={reopen_reason.strip()} by={u_name}"
+                            )
+                            st.success("🔓 تم إعادة فتح المراجعة بحالة (OPEN) وتوثيق السبب في سجل التدقيق.")
+                            st.rerun()
+                        except Exception as ex:
+                            conn.rollback()
+                            sys_logger.exception(f"Error reopening audit {unique_key}: {ex}")
+                            st.error(f"❌ تعذّر إعادة فتح المراجعة: {ex}")
         elif wf_state == "OPEN":
             st.markdown(f"""<div class="draft-banner">
-📝 يوجد مسودة محفوظة بحالة (OPEN) لهذه المراجعة (<code>{unique_key}</code>). تم استرجاع الإجابات المحفوظة تلقائياً لاستكمالها.
+📝 يوجد مسودة محفوظة بحالة (OPEN) لهذه المراجعة (<code>{safe_uk_html}</code>). تم استرجاع الإجابات المحفوظة تلقائياً لاستكمالها.
 </div>""", unsafe_allow_html=True)
 
         saved_hdr_row = conn.execute("SELECT * FROM audit_headers WHERE unique_key = ?", (unique_key,)).fetchone()
@@ -860,6 +1073,25 @@ def render_tab_exec(conn):
         with c_agr2:
             alt_date = st.text_input("الموعد البديل (في حالة الرفض خلال 48 ساعة):", value=saved_hdr.get("alt_date") or "", disabled=(date_agreed == "نعم" or lock_audit_fields))
 
+        if team_records and has_permission("view_qualifications"):
+            with st.expander("🪪 عرض البطاقة الشخصية وشهادات فريق هذه المراجعة (للرد على المراجع الخارجي)", expanded=False, on_change="rerun") as qual_exp:
+                if qual_exp.open:
+                    team_names_for_qual = [str(m.get("full_name") or "").strip() for m in team_records if str(m.get("full_name") or "").strip()]
+                    sel_team_aud = (
+                        st.selectbox("اختر المراجع من فريق هذه المراجعة:", team_names_for_qual, key=f"exec_qual_pick_{unique_key}")
+                        if len(team_names_for_qual) > 1
+                        else team_names_for_qual[0]
+                    )
+                    matched_aud_rec = find_auditor_row_by_name(conn, sel_team_aud)
+                    if matched_aud_rec:
+                        render_single_auditor_dossier(
+                            conn, matched_aud_rec,
+                            allow_manage=False,
+                            key_prefix=f"exec_qual_{unique_key}",
+                        )
+                    else:
+                        st.info(f"ℹ️ المراجع ({sel_team_aud}) غير مسجل في جدول `auditors_team`.")
+
     # القسم 3: قائمة بنود المراجعة القياسية
     with st.container(border=True):
         _section_header("03", "قائمة بنود المراجعة القياسية (Checklist)", "IMP-IA-F03")
@@ -883,12 +1115,12 @@ def render_tab_exec(conn):
         if not lock_audit_fields:
             tool_c1, tool_c2, _ = st.columns([1.3, 1.5, 2])
             with tool_c1:
-                if st.button("🧹 تصفير الإجابات (مراجعة جديدة)", use_container_width=True):
+                if st.button("🧹 تصفير الإجابات (مراجعة جديدة)", width="stretch"):
                     st.session_state[f"reset_flag_{unique_key}"] = True
                     st.session_state.pop(f"fetched_map_{unique_key}", None)
                     st.rerun()
             with tool_c2:
-                if st.button("🔄 سحب نتائج التحقق المرجعية", use_container_width=True):
+                if st.button("🔄 سحب نتائج التحقق المرجعية", width="stretch"):
                     prev_rows = conn.execute(
                         "SELECT question_text, verification, notes FROM audit_archive WHERE department = ? AND verification != '' ORDER BY id DESC",
                         (selected_dept,)
@@ -948,7 +1180,7 @@ def render_tab_exec(conn):
 
         edited_df = st.data_editor(
             prep_df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             height=420,
             disabled=True if lock_audit_fields else ["م", "كود الوثيقة", "بند المراجعة"],
@@ -986,7 +1218,10 @@ def render_tab_exec(conn):
                 with b_w1:
                     st.warning(f"⚠️ تنبيه: يوجد عدد **{blank_items_count}** بند بدون تقييم في عمود (الحالة) — يجب استكمالها قبل الإغلاق النهائي.")
                 with b_w2:
-                    if st.button(f"☑️ تعيين الفارغ ({blank_items_count}) كـ مطابق", use_container_width=True, key=f"fill_blanks_{unique_key}"):
+                    if st.button(f"☑️ تعيين الفارغ ({blank_items_count}) كـ مطابق", width="stretch", key=f"fill_blanks_{unique_key}"):
+                        if check_audit_workflow_state(conn, unique_key) == "CLOSE" or not is_auditor_or_above:
+                            st.error("⛔ غير مصرح لك بتعديل بنود الفحص لهذه المراجعة.")
+                            st.stop()
                         filled_df = edited_df.copy()
                         empty_mask = filled_df["الحالة"].fillna("").str.strip() == ""
                         filled_df.loc[empty_mask, "الحالة"] = "مطابق"
@@ -997,8 +1232,19 @@ def render_tab_exec(conn):
                             audit_number, audit_date.strftime("%Y-%m-%d"), auditee_name,
                             qa_manager, lead_nm, filled_df, "OPEN"
                         )
+                        nc_items_fill = _extract_nc_items_from_df(filled_df)
+                        sync_capa_from_checklist(
+                            conn, unique_key, selected_factory, selected_dept, nc_items_fill,
+                            responsible_default=auditee_name, due_date_default=saved_hdr.get("capa_alt_date") or ""
+                        )
                         conn.commit()
                         clear_db_cache()
+                        log_system_event(
+                            conn, u_name, u_fname, u_role,
+                            action="FILL_CHECKLIST_BLANKS",
+                            target=unique_key,
+                            details=f"تعيين {blank_items_count} بند فارغ كـ (مطابق) ومزامنة {len(nc_items_fill)} بند CAPA"
+                        )
                         st.session_state.pop(f"reset_flag_{unique_key}", None)
                         st.session_state.pop(f"fetched_map_{unique_key}", None)
                         st.rerun()
@@ -1088,7 +1334,7 @@ def render_tab_exec(conn):
 
         if not is_closed_permanently:
             if missing_signatures_labels:
-                st.info(f"📋 إجمالي التوقيعات المعتمدة لهذه المراجعة: **{done_req_sigs} من {total_req_sigs}** — عند التوقيع يتم حفظ الترويسة وبنود القائمة وتوليد بصمة SHA-256 تلقائياً.")
+                st.info(f"📋 إجمالي التوقيعات المعتمدة لهذه المراجعة: **{done_req_sigs} من {total_req_sigs}** — التوقيع متاح حصرياً للمستخدم النشط المطابق للدور والاسم.")
             else:
                 st.success(f"✅ تم استيفاء جميع توقيعات المراحل الثلاث ({total_req_sigs} من {total_req_sigs}) بنجاح. المراجعة جاهزة للإغلاق النهائي.")
 
@@ -1140,11 +1386,13 @@ def render_tab_exec(conn):
                         stg_tot = len(stg["slots"])
                         badge_color = "#10B981" if stg_done == stg_tot else "#F59E0B"
 
+                        safe_stg_title = html.escape(str(stg["title"]), quote=True)
+                        safe_stg_sub = html.escape(str(stg["subtitle"]), quote=True)
                         st.markdown(f"""<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-<span style="font-size:14.5px; font-weight:800; color:#FFFFFF;">{stg['title']}</span>
+<span style="font-size:14.5px; font-weight:800; color:#FFFFFF;">{safe_stg_title}</span>
 <span style="background:rgba(255,255,255,0.08); color:{badge_color}; font-size:12px; font-weight:800; padding:2px 8px; border-radius:6px;">{stg_done} / {stg_tot}</span>
 </div>
-<div style="font-size:12px; color:#94A3B8; margin-bottom:10px;">{stg['subtitle']}</div>""", unsafe_allow_html=True)
+<div style="font-size:12px; color:#94A3B8; margin-bottom:10px;">{safe_stg_sub}</div>""", unsafe_allow_html=True)
 
                         for sl in stg["slots"]:
                             r_key = sl["role_key"]
@@ -1152,36 +1400,39 @@ def render_tab_exec(conn):
                             p_name = str(sl["auto_name"] or "").strip()
                             matched_uid = find_signer_id_by_name(p_name, signer_map)
 
-                            # التحقق من صلاحية الدور على موضع التوقيع
-                            slot_allowed_for_role = True
-                            if u_role == "auditee" and r_key != "auditee":
-                                slot_allowed_for_role = False
+                            role_ok, role_err_msg = _is_role_eligible_for_slot(curr_u, r_key, selected_factory, selected_dept)
+                            active_matches_slot = _does_active_user_match_name(curr_u, p_name, signer_map)
 
                             st.markdown('<div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 8px 0;"></div>', unsafe_allow_html=True)
                             if pair in signed_pairs:
                                 st.success(f"✅ **{sl['role_label']}**\n\n{signed_names_lookup[pair]}")
-                            elif not slot_allowed_for_role:
-                                st.caption(f"🔒 **{sl['role_label']}**: `{p_name or 'غير محدد'}` (مخصص للمراجع/الجودة)")
-                            else:
+                            elif not role_ok:
+                                st.caption(f"🔒 **{sl['role_label']}**: `{p_name or 'غير محدد'}` — {role_err_msg}")
+                            elif not matched_uid:
                                 st.markdown(f"⏳ **{sl['role_label']}**: `{p_name or 'غير محدد'}`")
-                                if not matched_uid:
-                                    st.warning("⚠️ الاسم غير مطابق لمسجل وحيد في `users_sign`")
-                                else:
-                                    c_pin, c_btn = st.columns([1.3, 1])
-                                    with c_pin:
-                                        pin_in = st.text_input(
-                                            "PIN",
-                                            type="password",
-                                            placeholder="PIN",
-                                            label_visibility="collapsed",
-                                            key=f"pin_{stg['stage_key']}_{r_key}_{unique_key}"
-                                        )
-                                    with c_btn:
-                                        if st.button("✍️ توقيع", key=f"btn_{stg['stage_key']}_{r_key}_{unique_key}", use_container_width=True):
-                                            is_valid, signer_info, err_msg = verify_pin_with_lockout(matched_uid, pin_in, conn=conn)
-                                            if not is_valid:
-                                                st.error(err_msg)
-                                            else:
+                                st.warning("⚠️ الاسم غير مطابق لمسجل وحيد نشط في `users_sign`")
+                            elif not active_matches_slot:
+                                st.caption(
+                                    f"🔒 **{sl['role_label']}**: `{p_name}` — يجب تسجيل الدخول بحساب ({p_name}) للتوقيع المباشر."
+                                )
+                            else:
+                                st.markdown(f"⏳ **{sl['role_label']}**: `{p_name}`")
+                                c_pin, c_btn = st.columns([1.3, 1])
+                                with c_pin:
+                                    pin_in = st.text_input(
+                                        "PIN",
+                                        type="password",
+                                        placeholder="PIN الخاص بك",
+                                        label_visibility="collapsed",
+                                        key=f"pin_{stg['stage_key']}_{r_key}_{unique_key}"
+                                    )
+                                with c_btn:
+                                    if st.button("✍️ توقيع", key=f"btn_{stg['stage_key']}_{r_key}_{unique_key}", width="stretch"):
+                                        is_valid, signer_info, err_msg = verify_pin_with_lockout(curr_u["id"], pin_in, conn=conn)
+                                        if not is_valid:
+                                            st.error(err_msg)
+                                        else:
+                                            try:
                                                 sync_draft_and_save_signature(
                                                     conn, unique_key, selected_factory, selected_dept, audit_number,
                                                     notif_date, audit_date, audit_time, audit_type, auditee_name,
@@ -1195,26 +1446,39 @@ def render_tab_exec(conn):
                                                     edited_df, f_code, r_key, signer_info, stg["sig_date"],
                                                     can_write_audit_body=is_auditor_or_above
                                                 )
+                                                if f_code == "IMP-IA-F02" and r_key == "qa_manager":
+                                                    try:
+                                                        if _get_smtp_config(conn).get("smtp_enabled") == "1":
+                                                            notify_f02_approved(
+                                                                conn, selected_factory, selected_dept, audit_number,
+                                                                audit_date.strftime("%Y-%m-%d"), audit_time, auditee_name, lead_auditor_name
+                                                            )
+                                                    except Exception as mail_ex:
+                                                        sys_logger.warning(f"F02 email notification skipped: {mail_ex}")
                                                 st.session_state.pop(f"reset_flag_{unique_key}", None)
                                                 st.session_state.pop(f"fetched_map_{unique_key}", None)
                                                 st.rerun()
+                                            except PermissionError as p_err:
+                                                st.error(str(p_err))
 
-            if has_permission("approve_plan"):
+            if has_permission("approve_plan") and not is_restricted:
                 with st.expander("⚡ أداة سريعة: إصدار واعتماد إخطارات المراجعة (IMP-IA-F02) لجميع إدارات الدورة المختارة دفعة واحدة"):
-                    st.caption("تُستخدم هذه الأداة في بداية الربع لتجهيز وحفظ ترويسات الإخطار وتوقيع مدير توكيد الجودة على جميع الإدارات المجدولة في خطوة واحدة.")
+                    st.caption("تُستخدم هذه الأداة في بداية الربع لتجهيز وحفظ ترويسات الإخطار وتوقيع مدير توكيد الجودة (من حسابه النشط فقط) على جميع الإدارات المجدولة.")
                     b_c1, b_c2 = st.columns([1.5, 1])
                     with b_c1:
-                        qa_bulk_pin = st.text_input("أدخل الرمز السري (PIN) لمدير توكيد الجودة لتوقيع كل إخطارات الدورة:", type="password", key=f"bulk_f02_pin_{curr_plan_key}")
+                        qa_bulk_pin = st.text_input("أدخل الرمز السري (PIN) الخاص بك (لمدير توكيد الجودة):", type="password", key=f"bulk_f02_pin_{curr_plan_key}")
                     with b_c2:
                         st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
-                        bulk_f02_btn = st.button("⚡ اعتماد توقيع الجودة على كل إخطارات الدورة (F02)", use_container_width=True)
+                        bulk_f02_btn = st.button("⚡ اعتماد توقيع الجودة على كل إخطارات الدورة (F02)", width="stretch")
 
                     if bulk_f02_btn:
-                        qa_uid = find_signer_id_by_name(qa_manager, signer_map)
-                        if not qa_uid:
-                            st.error("❌ اسم مدير توكيد الجودة غير مسجل بشكل واضح في جدول التوقيعات.")
+                        qa_role_ok, qa_role_err = _is_role_eligible_for_slot(curr_u, "qa_manager", selected_factory, selected_dept)
+                        if not qa_role_ok:
+                            st.error(qa_role_err)
+                        elif not _does_active_user_match_name(curr_u, qa_manager, signer_map):
+                            st.error(f"⛔ يجب أن يكون المستخدم النشط ({u_fname}) مطابقاً لمدير توكيد الجودة المحدد ({qa_manager}).")
                         else:
-                            is_valid, signer_info, err_msg = verify_pin_with_lockout(qa_uid, qa_bulk_pin, conn=conn)
+                            is_valid, signer_info, err_msg = verify_pin_with_lockout(curr_u["id"], qa_bulk_pin, conn=conn)
                             if not is_valid:
                                 st.error(err_msg)
                             else:
@@ -1280,26 +1544,41 @@ def render_tab_exec(conn):
                                 st.success(f"✅ تم إصدار وتوقيع إخطارات المراجعة (IMP-IA-F02) لعدد **{bulk_count}** إدارة في الدورة المختارة!")
                                 st.rerun()
 
-            if is_auditor_or_above:
-                with st.expander("⚙️ توقيع استثنائي لموضع منفرد (في حالة التفويض لشخص بديل)"):
-                    ex_c1, ex_c2, ex_c3, ex_c4 = st.columns([2, 1.5, 1, 1])
+            eligible_delegate_slots = [
+                lbl for lbl, (_, rk) in REQUIRED_SIGNATURES_MAP.items()
+                if _is_role_eligible_for_slot(curr_u, rk, selected_factory, selected_dept)[0]
+            ]
+            if eligible_delegate_slots:
+                with st.expander("⚙️ توقيع تفويض / بديل لموضع منفرد (بالحساب النشط فقط)"):
+                    st.caption("يُسجَّل التوقيع حصرياً باسم المستخدم النشط المسجّل دخوله بعد التحقق من صلاحية دوره لنوع الموضع ورمز الـ PIN الخاص به.")
+                    ex_c1, ex_c2, ex_c3, ex_c4 = st.columns([2, 1.4, 1.1, 1])
                     with ex_c1:
-                        chosen_pos_label = st.selectbox("اختر النموذج والموضع:", list(REQUIRED_SIGNATURES_MAP.keys()), key="ex_pos_lbl")
+                        chosen_pos_label = st.selectbox("اختر النموذج والموضع:", eligible_delegate_slots, key="ex_pos_lbl")
                     with ex_c2:
-                        selected_signer = st.selectbox("اختر اسم المفوّض:", list(signer_map.keys()), key="ex_signer_name")
+                        st.text_input("الموقّع (الحساب النشط):", value=u_fname, disabled=True, key="ex_active_signer_disp")
                     with ex_c3:
-                        entered_pin = st.text_input("PIN المفوّض:", type="password", key="ex_signer_pin")
+                        entered_pin = st.text_input("PIN الخاص بك:", type="password", key="ex_signer_pin")
                     with ex_c4:
                         st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
-                        if st.button("✍️ توقيع منفرد", use_container_width=True, key="ex_sign_btn"):
-                            if not selected_signer:
-                                st.error("❌ يرجى اختيار الاسم.")
+                        ex_btn_clicked = st.button("✍️ توقيع بالإنابة", width="stretch", key="ex_sign_btn")
+                    delegation_reason = st.text_input(
+                        "سبب التفويض / التوقيع البديل (إلزامي عند التوقيع بديلاً عن الاسم المعين):",
+                        placeholder="مثال: تكليف بالإنابة أثناء إجازة المسؤول المعين",
+                        key=f"ex_del_reason_{unique_key}",
+                    )
+                    if ex_btn_clicked:
+                        f_code, r_key = REQUIRED_SIGNATURES_MAP[chosen_pos_label]
+                        role_ok, role_err = _is_role_eligible_for_slot(curr_u, r_key, selected_factory, selected_dept)
+                        if not role_ok:
+                            st.error(role_err)
+                        elif not delegation_reason.strip():
+                            st.error("❌ يرجى إدخال سبب التفويض / التوقيع البديل للتوثيق في سجل التدقيق.")
+                        else:
+                            is_valid, signer_info, err_msg = verify_pin_with_lockout(curr_u["id"], entered_pin, conn=conn)
+                            if not is_valid:
+                                st.error(err_msg)
                             else:
-                                is_valid, signer_info, err_msg = verify_pin_with_lockout(signer_map[selected_signer], entered_pin, conn=conn)
-                                if not is_valid:
-                                    st.error(err_msg)
-                                else:
-                                    f_code, r_key = REQUIRED_SIGNATURES_MAP[chosen_pos_label]
+                                try:
                                     sig_dt = notif_date if f_code == "IMP-IA-F02" else audit_date
                                     sync_draft_and_save_signature(
                                         conn, unique_key, selected_factory, selected_dept, audit_number,
@@ -1312,12 +1591,15 @@ def render_tab_exec(conn):
                                         nc_auto_count, date_agreed, alt_date,
                                         capa_date_agreed, capa_alt_date, capa_delay_reason,
                                         edited_df, f_code, r_key, signer_info, sig_dt,
-                                        can_write_audit_body=is_auditor_or_above
+                                        can_write_audit_body=is_auditor_or_above,
+                                        delegation_note=delegation_reason.strip(),
                                     )
                                     st.session_state.pop(f"reset_flag_{unique_key}", None)
                                     st.session_state.pop(f"fetched_map_{unique_key}", None)
                                     st.success(f"✅ تم توقيع ({chosen_pos_label}) باسم **{signer_info['full_name']}**")
                                     st.rerun()
+                                except PermissionError as p_err:
+                                    st.error(str(p_err))
 
         if not sigs_raw_df.empty:
             with st.expander(f"📜 عرض سجل التوقيعات الإلكترونية المسجلة ({len(sigs_raw_df)} من {total_req_sigs})", expanded=is_closed_permanently):
@@ -1332,7 +1614,7 @@ def render_tab_exec(conn):
                     "signed_date": "تاريخ التوقيع",
                     "signed_at": "وقت الاعتماد"
                 })
-                st.dataframe(sigs_display_df, use_container_width=True, hide_index=True)
+                st.dataframe(sigs_display_df, width="stretch", hide_index=True)
 
     # القسم 6: حفظ المسودة أو الإغلاق النهائي (مخصص لفريق المراجعة والجودة)
     if not is_closed_permanently and is_auditor_or_above:
@@ -1340,11 +1622,15 @@ def render_tab_exec(conn):
             _section_header("06", "حفظ المسودة (OPEN) أو الإغلاق النهائي للمراجعة (CLOSE)", "Final Commit & Auto-CAPA Sync")
             act_c1, act_c2 = st.columns(2)
             with act_c1:
-                save_open_btn = st.button("💾 حفظ كمسودة (OPEN) — للاستكمال لاحقاً", use_container_width=True)
+                save_open_btn = st.button("💾 حفظ كمسودة (OPEN) — للاستكمال لاحقاً", width="stretch")
             with act_c2:
-                save_close_btn = st.button("🔒 إغلاق واعتماد نهائي (CLOSE) — وإغلاق الدورة في الخطة", type="primary", use_container_width=True)
+                save_close_btn = st.button("🔒 إغلاق واعتماد نهائي (CLOSE) — وإغلاق الدورة في الخطة", type="primary", width="stretch")
 
             if save_open_btn or save_close_btn:
+                if check_audit_workflow_state(conn, unique_key) == "CLOSE" or not is_auditor_or_above:
+                    st.error("⛔ غير مصرح لك بتعديل أو إغلاق هذه المراجعة.")
+                    st.stop()
+
                 target_wf_status = "CLOSE" if save_close_btn else "OPEN"
 
                 if target_wf_status == "CLOSE":
@@ -1417,8 +1703,8 @@ def render_tab_exec(conn):
                             cur.execute("""
                                 UPDATE audit_schedule
                                 SET actual_day = ?, actual_date = ?, status = 'منفذ', unique_key = ?
-                                WHERE department = ? AND audit_number = ?
-                            """, (audit_day_ar, audit_date_str, unique_key, selected_dept, audit_number))
+                                WHERE TRIM(COALESCE(factory, '')) = ? AND TRIM(COALESCE(department, '')) = ? AND TRIM(COALESCE(audit_number, '')) = ?
+                            """, (audit_day_ar, audit_date_str, unique_key, clean_text(selected_factory), clean_text(selected_dept), clean_text(audit_number)))
 
                     conn.commit()
                     clear_db_cache()
@@ -1435,6 +1721,15 @@ def render_tab_exec(conn):
                     sys_logger.info(f"{act_code}: uk={unique_key} items={saved_rows_count} capa={len(nc_items)} by={u_name}")
 
                     if target_wf_status == "CLOSE":
+                        if nc_items:
+                            try:
+                                if _get_smtp_config(conn).get("smtp_enabled") == "1":
+                                    notify_audit_closed_with_capa(
+                                        conn, selected_factory, selected_dept, audit_number,
+                                        auditee_name, nc_items, due_date_default=capa_alt_date
+                                    )
+                            except Exception as mail_ex:
+                                sys_logger.warning(f"CAPA close email notification skipped: {mail_ex}")
                         st.success(f"🔒 تم إغلاق المراجعة نهائياً (CLOSE) وحفظ ({saved_rows_count}) بند ومزامنة ({len(nc_items)}) إجراء CAPA وتجميد نسخة الوثائق!")
                         st.balloons()
                         st.rerun()

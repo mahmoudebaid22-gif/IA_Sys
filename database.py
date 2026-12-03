@@ -17,6 +17,7 @@ except ImportError:
 
 DB_PATH = os.path.join(BASE_DIR, "factory_audit.db")
 EVIDENCE_DIR = os.path.join(BASE_DIR, "evidence")
+AUDITOR_DOCS_DIR = os.path.join(BASE_DIR, "auditor_docs")
 DEFAULT_NETWORK_PATH = r"\\10.5.5.5\qa$\QA Master (First Paper)\HARA, IA and ETI Team Records\2026\HARA, IA and ETI Teams Qualifications\\"
 
 _INIT_LOCK = threading.Lock()
@@ -605,9 +606,41 @@ def ensure_tables(force: bool = False):
                     emp_code TEXT,
                     job_title TEXT,
                     auditor_dept TEXT,
-                    team_role TEXT
+                    team_role TEXT,
+                    qualification_degree TEXT DEFAULT '',
+                    approval_date TEXT DEFAULT '',
+                    audit_scopes TEXT DEFAULT '',
+                    personal_card_path TEXT DEFAULT '',
+                    qualification_status TEXT DEFAULT 'مؤهل'
                 )
             """)
+            cols_aud = {r[1] for r in cur.execute("PRAGMA table_info(auditors_team)").fetchall()}
+            aud_migrations = {
+                "qualification_degree": "TEXT DEFAULT ''",
+                "approval_date": "TEXT DEFAULT ''",
+                "audit_scopes": "TEXT DEFAULT ''",
+                "personal_card_path": "TEXT DEFAULT ''",
+                "qualification_status": "TEXT DEFAULT 'مؤهل'",
+            }
+            for col_name, col_def in aud_migrations.items():
+                if col_name not in cols_aud:
+                    cur.execute(f"ALTER TABLE auditors_team ADD COLUMN {col_name} {col_def}")
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS auditor_certificates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    auditor_id INTEGER NOT NULL,
+                    cert_title TEXT NOT NULL,
+                    issuer TEXT DEFAULT '',
+                    issue_date TEXT DEFAULT '',
+                    expiry_date TEXT DEFAULT '',
+                    file_path TEXT NOT NULL,
+                    uploaded_at TEXT,
+                    uploaded_by TEXT DEFAULT '',
+                    FOREIGN KEY (auditor_id) REFERENCES auditors_team(id) ON DELETE CASCADE
+                )
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_aud_certs_aud ON auditor_certificates(auditor_id)")
 
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS dept_documents (
@@ -986,3 +1019,61 @@ def compress_and_save_evidence(unique_key: str, capa_id: int, uploaded_file) -> 
     with open(full_path, "wb") as f:
         f.write(raw_bytes)
     return os.path.join("evidence", safe_uk, filename)
+
+
+ALLOWED_AUDITOR_DOC_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+
+
+def save_auditor_document(auditor_id: int, uploaded_file, doc_prefix: str = "cert") -> str:
+    """حفظ البطاقة الشخصية أو الشهادة داخل مجلد auditor_docs محلياً بصيغة آمنة."""
+    ext = os.path.splitext(str(getattr(uploaded_file, "name", "") or ""))[1].lower()
+    if ext not in ALLOWED_AUDITOR_DOC_EXTS:
+        raise ValueError(f"❌ امتداد الملف غير مدعوم ({ext}). المسموح: PDF, PNG, JPG, JPEG, WEBP.")
+
+    safe_prefix = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in str(doc_prefix or "cert")) or "cert"
+    aud_folder = f"aud_{int(auditor_id)}"
+    target_dir = os.path.join(AUDITOR_DOCS_DIR, aud_folder)
+    os.makedirs(target_dir, exist_ok=True)
+
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    rand_hex = secrets.token_hex(4)
+    raw_bytes = uploaded_file.getvalue()
+
+    if ext != ".pdf" and HAS_PIL:
+        try:
+            img = Image.open(io.BytesIO(raw_bytes))
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            max_dim = 1800
+            if max(img.size) > max_dim:
+                img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            filename = f"{safe_prefix}_{ts}_{rand_hex}.jpg"
+            full_path = os.path.join(target_dir, filename)
+            img.save(full_path, format="JPEG", quality=85, optimize=True)
+            return os.path.join("auditor_docs", aud_folder, filename)
+        except Exception:
+            pass
+
+    filename = f"{safe_prefix}_{ts}_{rand_hex}{ext}"
+    full_path = os.path.join(target_dir, filename)
+    with open(full_path, "wb") as f:
+        f.write(raw_bytes)
+    return os.path.join("auditor_docs", aud_folder, filename)
+
+
+def resolve_safe_auditor_doc_path(rel_path: str) -> str | None:
+    """التحقق من وجود مستند المراجع فعلياً على القرص وداخل مجلد auditor_docs."""
+    clean_rel = str(rel_path or "").strip()
+    if not clean_rel:
+        return None
+    docs_real = os.path.realpath(AUDITOR_DOCS_DIR)
+    base_real = os.path.realpath(BASE_DIR)
+    cand = os.path.realpath(os.path.join(base_real, clean_rel.lstrip("/\\")))
+    try:
+        if os.path.commonpath([docs_real, cand]) != docs_real:
+            return None
+    except ValueError:
+        return None
+    if os.path.isfile(cand):
+        return cand
+    return None

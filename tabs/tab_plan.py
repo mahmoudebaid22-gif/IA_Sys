@@ -434,9 +434,8 @@ def render_tab_plan(conn):
             else:
                 st.info("القائمة فارغة حالياً. أضف الإدارات المستهدفة في هذا الربع من القسم أدناه.")
 
-    net_path = get_network_path(conn)
-    if not os.path.exists(net_path):
-        st.caption(f"ℹ️ ملاحظة الشبكة: مسار ({net_path}) غير متصل حالياً من هذا الجهاز.")
+    if not sched_df.empty and has_permission("view_qualifications"):
+        st.caption("🪪 ملفات تأهيل المراجعين (البطاقة الشخصية والشهادات) محفوظة داخل النظام ومتاحة مباشرة من تبويب **(🪪 تأهيل المراجعين والشهادات)**.")
 
     dup_depts = []
     if not sched_df.empty and not is_restricted:

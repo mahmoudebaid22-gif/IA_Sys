@@ -23,12 +23,15 @@ from auth import (
     render_login_screen,
 )
 from logger_setup import sys_logger
+from backup_manager import get_backup_config, create_full_zip_backup
+from email_notifier import run_automated_capa_reminders
 from tabs.tab_dashboard import render_tab_dashboard
 from tabs.tab_plan import render_tab_plan
 from tabs.tab_exec import render_tab_exec
 from tabs.tab_reports import render_tab_reports
 from tabs.tab_master import render_tab_master
 from tabs.tab_admin import render_tab_admin
+from tabs.tab_qualifications import render_tab_qualifications
 
 st.set_page_config(
     page_title="IMS Audit Intelligence | Pack Line & First",
@@ -460,6 +463,19 @@ def main():
         if not user:
             return
 
+        if not st.session_state.get("daily_background_jobs_checked"):
+            st.session_state["daily_background_jobs_checked"] = True
+            try:
+                bk_cfg = get_backup_config(conn)
+                if bk_cfg.get("auto_daily_backup", "1") == "1":
+                    create_full_zip_backup(conn=conn, is_auto_daily=True)
+            except Exception as bk_ex:
+                sys_logger.warning(f"Auto daily ZIP backup skipped: {bk_ex}")
+            try:
+                run_automated_capa_reminders(conn)
+            except Exception as rem_ex:
+                sys_logger.warning(f"Auto CAPA reminders skipped: {rem_ex}")
+
         user_role = str(user.get("role") or "auditor").lower().strip()
         role_ar = ROLE_LABELS_AR.get(user_role, user_role)
         user_scope = get_user_scope()
@@ -598,6 +614,7 @@ def main():
             ("📊 لوحة المؤشرات التنفيذية", has_permission("view_dashboard"), render_tab_dashboard),
             ("📅 خطة توزيع المراجعين", has_permission("view_dashboard") or has_permission("edit_plan") or has_permission("approve_plan"), render_tab_plan),
             ("✍️ التنفيذ والتوقيع والـ CAPA", has_permission("exec_audit") or has_permission("manage_capa"), render_tab_exec),
+            ("🪪 تأهيل المراجعين والشهادات", has_permission("view_qualifications"), render_tab_qualifications),
             ("🖨️ النماذج الرسمية A4", has_permission("view_dashboard"), render_tab_reports),
             ("🗂️ البيانات المرجعية والأرشيف", has_permission("view_master"), render_tab_master),
             ("🛡️ الصلاحيات وسجل التدقيق", has_permission("manage_users"), render_tab_admin),

@@ -1,6 +1,7 @@
 import os
 import json
 import html
+from datetime import datetime
 from utils import (
     clean_text,
     img_to_base64,
@@ -1261,6 +1262,172 @@ def render_form_f04_html(header: dict, docs: list, archive_rows: list) -> str:
                 <span dir="ltr">IMP-IA-F04 | Issue/Rev.: 1/0</span>
                 <span>{integrity_badge}</span>
                 <span dir="ltr">Page 1 of 1</span>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
+def render_auditor_dossier_html(auditor: dict, certs: list, audits_history: list) -> str:
+    """توليد ملف تأهيل ومؤهلات المراجع الداخلي (Personal Card & Certificates) للطباعة A4."""
+    from database import resolve_safe_auditor_doc_path
+
+    full_name = _esc(auditor.get("full_name", ""))
+    emp_code = _esc(auditor.get("emp_code", "") or "-")
+    job_title = _esc(auditor.get("job_title", "") or "-")
+    aud_dept = _esc(auditor.get("auditor_dept", "") or "-")
+    team_role = _esc(auditor.get("team_role", "") or "عضو")
+    degree = _esc(auditor.get("qualification_degree", "") or "-")
+    approval_dt = _esc(format_date_ar(auditor.get("approval_date", "")) or "-")
+    qual_status = _esc(auditor.get("qualification_status", "") or "مؤهل")
+    scopes = _esc(auditor.get("audit_scopes", "") or "ISO 9001:2015 / ISO 19011")
+
+    card_path = resolve_safe_auditor_doc_path(auditor.get("personal_card_path", ""))
+    card_visual_html = '<div style="color:#64748b; padding:12px;">لم يتم إرفاق صورة البطاقة الشخصية بعد</div>'
+    if card_path:
+        ext = os.path.splitext(card_path)[1].lower()
+        if ext == ".pdf":
+            card_visual_html = f'<div style="color:#065f46; font-weight:bold; padding:10px;">📄 مرفق PDF معتمد: {_esc(os.path.basename(card_path))}</div>'
+        else:
+            b64 = img_to_base64(card_path)
+            if b64:
+                card_visual_html = f'<img src="{b64}" alt="البطاقة الشخصية {full_name}" style="max-height:190px; max-width:100%; border:1px solid #cbd5e1; border-radius:6px;">'
+
+    certs_rows_html = ""
+    cert_images_html = ""
+    for idx, c in enumerate(certs, start=1):
+        c_title = _esc(c.get("cert_title", ""))
+        c_issuer = _esc(c.get("issuer", "") or "-")
+        c_issue = _esc(format_date_ar(c.get("issue_date", "")) or "-")
+        c_exp = _esc(format_date_ar(c.get("expiry_date", "")) or "سارية / غير محددة")
+        f_path = resolve_safe_auditor_doc_path(c.get("file_path", ""))
+        f_status = "✅ مرفق متاح" if f_path else "⚠️ غير متاح"
+        certs_rows_html += f"""
+        <tr>
+            <td>{idx}</td>
+            <td class="text-right bold">{c_title}</td>
+            <td>{c_issuer}</td>
+            <td>{c_issue}</td>
+            <td>{c_exp}</td>
+            <td>{f_status}</td>
+        </tr>
+        """
+        if f_path:
+            ext = os.path.splitext(f_path)[1].lower()
+            if ext != ".pdf":
+                b64_c = img_to_base64(f_path)
+                if b64_c:
+                    cert_images_html += f"""
+                    <div style="margin-top:10px; page-break-inside:avoid; border:1px solid #cbd5e1; border-radius:6px; padding:8px; text-align:center;">
+                        <div class="bold" style="margin-bottom:6px; font-size:9.5pt;">{idx}. {c_title} ({c_issuer})</div>
+                        <img src="{b64_c}" alt="{c_title}" style="max-height:240px; max-width:100%;">
+                    </div>
+                    """
+
+    if not certs_rows_html:
+        certs_rows_html = '<tr><td colspan="6" style="color:#64748b;">لا توجد شهادات مضافة لهذا المراجع حتى الآن.</td></tr>'
+
+    hist_rows_html = ""
+    for idx, h in enumerate(audits_history[:25], start=1):
+        hist_rows_html += f"""
+        <tr>
+            <td>{idx}</td>
+            <td>{_esc(h.get('factory', ''))}</td>
+            <td class="text-right bold">{_esc(h.get('department', ''))}</td>
+            <td dir="ltr">{_esc(h.get('audit_number', ''))}</td>
+            <td>{_esc(format_date_ar(h.get('actual_date') or h.get('planned_date') or ''))}</td>
+            <td>{_esc(h.get('status', ''))}</td>
+        </tr>
+        """
+    if not hist_rows_html:
+        hist_rows_html = '<tr><td colspan="6" style="color:#64748b;">لا توجد مراجعات مسجلة لهذا المراجع حتى الآن.</td></tr>'
+
+    header_html = build_header_html("ملف تأهيل ومؤهلات المراجع الداخلي (ISO 19011)")
+    return f"""
+    <!DOCTYPE html>
+    <html lang="ar" dir="rtl">
+    <head>
+        <meta charset="UTF-8">
+        <title>ملف تأهيل المراجع - {full_name}</title>
+        {_get_print_css(is_draft=False)}
+    </head>
+    <body>
+        <div class="toolbar">
+            <span>معاينة الطباعة — ملف تأهيل المراجع: {full_name}</span>
+            <button onclick="window.print()">🖨️ طباعة / حفظ كملف PDF</button>
+        </div>
+        <div class="a4-container">
+            {header_html}
+
+            <table>
+                <tr><th colspan="4" class="bg-header">أولاً: البطاقة الشخصية وبيانات الاعتماد (Personal Card)</th></tr>
+                <tr>
+                    <td class="bg-gray bold" style="width:20%;">اسم المراجع</td>
+                    <td class="bold" style="width:30%;">{full_name}</td>
+                    <td class="bg-gray bold" style="width:20%;">الكود الوظيفي</td>
+                    <td class="bold" style="width:30%;" dir="ltr">{emp_code}</td>
+                </tr>
+                <tr>
+                    <td class="bg-gray bold">المسمى الوظيفي</td>
+                    <td>{job_title}</td>
+                    <td class="bg-gray bold">الإدارة التابع لها</td>
+                    <td>{aud_dept}</td>
+                </tr>
+                <tr>
+                    <td class="bg-gray bold">الدور في الفريق</td>
+                    <td>{team_role}</td>
+                    <td class="bg-gray bold">حالة التأهيل</td>
+                    <td class="bold" style="color:#065f46;">{qual_status}</td>
+                </tr>
+                <tr>
+                    <td class="bg-gray bold">المؤهل الدراسي</td>
+                    <td>{degree}</td>
+                    <td class="bg-gray bold">تاريخ الاعتماد</td>
+                    <td>{approval_dt}</td>
+                </tr>
+                <tr>
+                    <td class="bg-gray bold">نطاق المواصفات</td>
+                    <td colspan="3">{scopes}</td>
+                </tr>
+                <tr>
+                    <td class="bg-gray bold">البطاقة المرفقة</td>
+                    <td colspan="3" style="text-align:center;">{card_visual_html}</td>
+                </tr>
+            </table>
+
+            <table>
+                <tr><th colspan="6" class="bg-header">ثانياً: الشهادات والدورات التدريبية المعتمدة (Certificates)</th></tr>
+                <tr>
+                    <th style="width:6%;">م</th>
+                    <th style="width:34%;">اسم الشهادة / الدورة</th>
+                    <th style="width:22%;">الجهة المانحة</th>
+                    <th style="width:13%;">تاريخ الإصدار</th>
+                    <th style="width:13%;">تاريخ الانتهاء</th>
+                    <th style="width:12%;">المرفق</th>
+                </tr>
+                {certs_rows_html}
+            </table>
+
+            {cert_images_html}
+
+            <table>
+                <tr><th colspan="6" class="bg-header">ثالثاً: سجل المراجعات الداخلية المنفذة (Audit Experience)</th></tr>
+                <tr>
+                    <th style="width:6%;">م</th>
+                    <th style="width:18%;">المصنع</th>
+                    <th style="width:34%;">الإدارة المراجع عليها</th>
+                    <th style="width:14%;">رقم المراجعة</th>
+                    <th style="width:15%;">التاريخ</th>
+                    <th style="width:13%;">الحالة</th>
+                </tr>
+                {hist_rows_html}
+            </table>
+
+            <div class="doc-footer">
+                <span dir="ltr">ISO 19011 Clause 7.2 • Auditor Qualification Record</span>
+                <span>تاريخ الطباعة: {_esc(format_date_ar(datetime.now().date()))}</span>
+                <span dir="ltr">Pack Line &amp; First QMS</span>
             </div>
         </div>
     </body>

@@ -19,6 +19,8 @@ ROLE_PERMISSIONS = {
         "manage_capa": True,
         "view_master": True,
         "manage_users": True,
+        "view_qualifications": True,
+        "manage_qualifications": True,
     },
     "quality_manager": {
         "view_dashboard": True,
@@ -28,6 +30,8 @@ ROLE_PERMISSIONS = {
         "manage_capa": True,
         "view_master": True,
         "manage_users": False,
+        "view_qualifications": True,
+        "manage_qualifications": True,
     },
     "auditor": {
         "view_dashboard": True,
@@ -37,6 +41,8 @@ ROLE_PERMISSIONS = {
         "manage_capa": True,
         "view_master": False,
         "manage_users": False,
+        "view_qualifications": True,
+        "manage_qualifications": False,
     },
     "auditee": {
         "view_dashboard": True,
@@ -46,6 +52,8 @@ ROLE_PERMISSIONS = {
         "manage_capa": True,
         "view_master": False,
         "manage_users": False,
+        "view_qualifications": False,
+        "manage_qualifications": False,
     },
 }
 

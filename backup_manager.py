@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 import zipfile
 from datetime import datetime
-from database import BASE_DIR, DB_PATH, EVIDENCE_DIR
+from database import BASE_DIR, DB_PATH, EVIDENCE_DIR, AUDITOR_DOCS_DIR
 from logger_setup import sys_logger
 
 LOCAL_BACKUP_DIR = os.path.join(BASE_DIR, "backups", "full_archives")
@@ -72,15 +72,16 @@ def create_full_zip_backup(conn=None, is_auto_daily: bool = False) -> dict:
             dst_conn.close()
             src_conn.close()
 
-        # 2. ضغط قاعدة البيانات + مجلد evidence داخل ملف ZIP
+        # 2. ضغط قاعدة البيانات + مجلدات المرفقات (evidence و auditor_docs) داخل ملف ZIP
         with zipfile.ZipFile(final_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(temp_db_path, arcname="factory_audit.db")
-            if os.path.isdir(EVIDENCE_DIR):
-                for root, _, files in os.walk(EVIDENCE_DIR):
-                    for file in files:
-                        full_file_path = os.path.join(root, file)
-                        rel_path = os.path.relpath(full_file_path, BASE_DIR)
-                        zf.write(full_file_path, arcname=rel_path)
+            for media_dir in (EVIDENCE_DIR, AUDITOR_DOCS_DIR):
+                if os.path.isdir(media_dir):
+                    for root, _, files in os.walk(media_dir):
+                        for file in files:
+                            full_file_path = os.path.join(root, file)
+                            rel_path = os.path.relpath(full_file_path, BASE_DIR)
+                            zf.write(full_file_path, arcname=rel_path)
 
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)

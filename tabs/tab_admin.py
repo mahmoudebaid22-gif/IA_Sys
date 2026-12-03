@@ -6,6 +6,8 @@ import streamlit as st
 from database import hash_pin_pbkdf2, log_system_event, clear_db_cache
 from auth import ROLE_LABELS_AR, get_current_user
 from logger_setup import LOG_FILE_PATH, sys_logger
+from backup_manager import get_backup_config, create_full_zip_backup, list_local_backups, LOCAL_BACKUP_DIR
+from email_notifier import _get_smtp_config, send_html_email, run_automated_capa_reminders, _wrap_qms_email_template
 
 
 def _has_duplicate_user_field(conn, field_name: str, value: str, exclude_id: int | None = None) -> bool:
@@ -46,10 +48,11 @@ def render_tab_admin(conn):
 <div style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4); color: #34D399; padding: 6px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 700;">Enterprise Security & Audit</div>
 </div>""", unsafe_allow_html=True)
 
-    sub_t1, sub_t2, sub_t3 = st.tabs([
+    sub_t1, sub_t2, sub_t3, sub_t4 = st.tabs([
         "👥 إدارة المستخدمين والصلاحيات (users_sign)",
         "📜 سجل التدقيق المركزي (system_audit_log)",
         "🖥️ سجل السيرفر الدوّار (logs/system.log)",
+        "💾 النسخ الاحتياطي وإعدادات البريد (Backup & SMTP)",
     ])
 
     # 1. إدارة المستخدمين والصلاحيات
@@ -270,3 +273,172 @@ def render_tab_admin(conn):
                 st.code("".join(lines) if lines else "الملف فارغ حالياً.", language="log")
             else:
                 st.info("لم يتم إنشاء ملف السجل بعد.")
+
+    # 4. النسخ الاحتياطي وإعدادات البريد (Backup & SMTP)
+    with sub_t4:
+        col_bk, col_smtp = st.columns(2)
+
+        with col_bk:
+            with st.container(border=True):
+                st.markdown('<div style="font-size: 15px; font-weight: 800; color: #F8FAFC; margin-bottom: 8px;">💾 إدارة النسخ الاحتياطي الكامل (DB + Evidence ZIP)</div>', unsafe_allow_html=True)
+                bk_cfg = get_backup_config(conn)
+                bk_net_in = st.text_input(
+                    "مسار حفظ النسخ الاحتياطية على الشبكة (اختياري):",
+                    value=bk_cfg.get("backup_network_dir", ""),
+                    placeholder=r"\\server\share\QMS_Backups",
+                    key="adm_bk_net_dir",
+                )
+                bk_c1, bk_c2 = st.columns(2)
+                with bk_c1:
+                    try:
+                        def_ret = max(5, int(bk_cfg.get("backup_retention") or 30))
+                    except ValueError:
+                        def_ret = 30
+                    bk_ret_in = st.number_input("عدد النسخ المحتفظ بها (Retention):", min_value=5, max_value=365, value=def_ret, key="adm_bk_ret")
+                with bk_c2:
+                    st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
+                    bk_auto_in = st.checkbox("تفعيل النسخ اليومي التلقائي", value=(bk_cfg.get("auto_daily_backup", "1") == "1"), key="adm_bk_auto")
+
+                bk_btn_c1, bk_btn_c2 = st.columns(2)
+                with bk_btn_c1:
+                    if st.button("💾 حفظ إعدادات النسخ", width="stretch", key="adm_bk_save_cfg"):
+                        conn.execute("INSERT OR REPLACE INTO app_config (cfg_key, cfg_value) VALUES ('backup_network_dir', ?)", (bk_net_in.strip(),))
+                        conn.execute("INSERT OR REPLACE INTO app_config (cfg_key, cfg_value) VALUES ('backup_retention', ?)", (str(int(bk_ret_in)),))
+                        conn.execute("INSERT OR REPLACE INTO app_config (cfg_key, cfg_value) VALUES ('auto_daily_backup', ?)", ("1" if bk_auto_in else "0",))
+                        conn.commit()
+                        clear_db_cache()
+                        log_system_event(
+                            conn, curr_user.get("username", ""), curr_user.get("full_name", ""), "admin",
+                            action="UPDATE_BACKUP_CONFIG", target="app_config",
+                            details=f"تحديث إعدادات النسخ الاحتياطي (Retention={int(bk_ret_in)}, Auto={bk_auto_in})"
+                        )
+                        st.success("✅ تم حفظ إعدادات النسخ الاحتياطي.")
+                        st.rerun()
+                with bk_btn_c2:
+                    if st.button("📦 إنشاء نسخة احتياطية الآن (ZIP)", type="primary", width="stretch", key="adm_bk_run_now"):
+                        res = create_full_zip_backup(conn=conn, is_auto_daily=False)
+                        if res.get("status") == "success":
+                            log_system_event(
+                                conn, curr_user.get("username", ""), curr_user.get("full_name", ""), "admin",
+                                action="MANUAL_FULL_BACKUP", target=res["filename"],
+                                details=f"إنشاء نسخة احتياطية كاملة ({res['size_mb']} MB) | Network={res.get('network_copied')}"
+                            )
+                            st.success(f"✅ تم إنشاء النسخة: `{res['filename']}` ({res['size_mb']} MB)")
+                            if res.get("network_error"):
+                                st.warning(res["network_error"])
+                            st.rerun()
+                        else:
+                            st.error(f"❌ فشل إنشاء النسخة: {res.get('message', 'خطأ غير معروف')}")
+
+                backups_list = list_local_backups()
+                if backups_list:
+                    st.caption(f"📁 النسخ الاحتياطية المحلية المتاحة ({len(backups_list)}):")
+                    bk_df = pd.DataFrame(backups_list)[["filename", "type", "size_mb", "created_at"]].rename(columns={
+                        "filename": "اسم الملف",
+                        "type": "النوع",
+                        "size_mb": "الحجم (MB)",
+                        "created_at": "تاريخ الإنشاء",
+                    })
+                    st.dataframe(bk_df, width="stretch", hide_index=True, height=210)
+                    sel_bk_name = st.selectbox("اختر نسخة لتحميلها:", [b["filename"] for b in backups_list], key="adm_bk_dl_sel")
+                    safe_bk_path = os.path.realpath(os.path.join(LOCAL_BACKUP_DIR, os.path.basename(sel_bk_name)))
+                    if os.path.commonpath([os.path.realpath(LOCAL_BACKUP_DIR), safe_bk_path]) == os.path.realpath(LOCAL_BACKUP_DIR) and os.path.isfile(safe_bk_path):
+                        with open(safe_bk_path, "rb") as bf:
+                            st.download_button(
+                                f"📥 تحميل ({sel_bk_name})",
+                                data=bf.read(),
+                                file_name=sel_bk_name,
+                                mime="application/zip",
+                                width="stretch",
+                            )
+                else:
+                    st.info("لا توجد نسخ احتياطية مضغوطة محفوظة محلياً حتى الآن.")
+
+        with col_smtp:
+            with st.container(border=True):
+                st.markdown('<div style="font-size: 15px; font-weight: 800; color: #F8FAFC; margin-bottom: 8px;">📧 إعدادات خادم البريد وتنبيهات الـ CAPA (SMTP)</div>', unsafe_allow_html=True)
+                smtp_cfg = _get_smtp_config(conn)
+                smtp_en_in = st.checkbox("تفعيل إرسال إشعارات البريد الإلكتروني تلقائياً", value=(smtp_cfg.get("smtp_enabled", "0") == "1"), key="adm_smtp_en")
+
+                sc1, sc2 = st.columns([2, 1])
+                with sc1:
+                    smtp_host_in = st.text_input("خادم SMTP Host:", value=smtp_cfg.get("smtp_host", ""), key="adm_smtp_host")
+                with sc2:
+                    try:
+                        def_port = int(smtp_cfg.get("smtp_port") or 587)
+                    except ValueError:
+                        def_port = 587
+                    smtp_port_in = st.number_input("المنفذ (Port):", min_value=1, max_value=65535, value=def_port, key="adm_smtp_port")
+
+                sc3, sc4 = st.columns(2)
+                with sc3:
+                    smtp_user_in = st.text_input("حساب الإرسال (Email / Username):", value=smtp_cfg.get("smtp_user", ""), key="adm_smtp_user")
+                with sc4:
+                    smtp_pass_in = st.text_input("كلمة المرور (اتركها فارغة للإبقاء على الحالية):", type="password", key="adm_smtp_pass")
+
+                sc5, sc6 = st.columns([1.6, 1])
+                with sc5:
+                    smtp_from_in = st.text_input("اسم المُرسل الظاهر:", value=smtp_cfg.get("smtp_from_name", "Enterprise QMS Portal"), key="adm_smtp_from")
+                with sc6:
+                    try:
+                        def_rem = max(1, int(smtp_cfg.get("capa_reminder_hours") or 48))
+                    except ValueError:
+                        def_rem = 48
+                    capa_rem_in = st.number_input("تذكير CAPA قبل الاستحقاق (ساعة):", min_value=1, max_value=720, value=def_rem, key="adm_capa_rem")
+
+                if st.button("💾 حفظ إعدادات البريد (SMTP)", type="primary", width="stretch", key="adm_smtp_save"):
+                    updates = [
+                        ("smtp_enabled", "1" if smtp_en_in else "0"),
+                        ("smtp_host", smtp_host_in.strip()),
+                        ("smtp_port", str(int(smtp_port_in))),
+                        ("smtp_user", smtp_user_in.strip()),
+                        ("smtp_from_name", smtp_from_in.strip() or "Enterprise QMS Portal"),
+                        ("capa_reminder_hours", str(int(capa_rem_in))),
+                    ]
+                    if smtp_pass_in:
+                        updates.append(("smtp_password", smtp_pass_in))
+                    for k_cfg, v_cfg in updates:
+                        conn.execute("INSERT OR REPLACE INTO app_config (cfg_key, cfg_value) VALUES (?, ?)", (k_cfg, v_cfg))
+                    conn.commit()
+                    clear_db_cache()
+                    log_system_event(
+                        conn, curr_user.get("username", ""), curr_user.get("full_name", ""), "admin",
+                        action="UPDATE_SMTP_CONFIG", target="app_config",
+                        details=f"تحديث إعدادات SMTP (مفعل={smtp_en_in}, host={smtp_host_in.strip()}, port={int(smtp_port_in)})"
+                    )
+                    st.success("✅ تم حفظ إعدادات البريد الإلكتروني بنجاح.")
+                    st.rerun()
+
+                st.divider()
+                test_to_in = st.text_input("بريد لاختبار الإرسال:", placeholder="name@company.com", key="adm_smtp_test_to")
+                sb1, sb2 = st.columns(2)
+                with sb1:
+                    if st.button("📧 إرسال بريد اختباري", width="stretch", key="adm_smtp_test_btn"):
+                        if "@" not in test_to_in.strip():
+                            st.error("❌ يرجى إدخال بريد إلكتروني صحيح للاختبار.")
+                        else:
+                            test_html = _wrap_qms_email_template(
+                                "رسالة اختبار من نظام المراجعات الداخلية",
+                                "SMTP Test",
+                                "<p>تم التحقق من إعدادات البريد الإلكتروني بنجاح. خدمة الإشعارات جاهزة للعمل.</p>",
+                            )
+                            ok_mail, msg_mail = send_html_email(conn, [test_to_in.strip()], "✅ اختبار إشعارات نظام المراجعة الداخلية QMS", test_html)
+                            if ok_mail:
+                                log_system_event(
+                                    conn, curr_user.get("username", ""), curr_user.get("full_name", ""), "admin",
+                                    action="SEND_TEST_EMAIL", target=test_to_in.strip(), details=msg_mail
+                                )
+                                st.success(msg_mail)
+                            else:
+                                st.error(msg_mail)
+                with sb2:
+                    if st.button("🔔 تشغيل تذكيرات CAPA الآن", width="stretch", key="adm_run_capa_rem"):
+                        conn.execute("DELETE FROM app_config WHERE cfg_key = 'last_capa_reminder_date'")
+                        conn.commit()
+                        sent_cnt = run_automated_capa_reminders(conn)
+                        log_system_event(
+                            conn, curr_user.get("username", ""), curr_user.get("full_name", ""), "admin",
+                            action="RUN_CAPA_REMINDERS", target="capa_actions",
+                            details=f"تشغيل فحص وتذكير CAPA يدوياً — تم إرسال {sent_cnt} إشعار"
+                        )
+                        st.info(f"ℹ️ اكتمل فحص التذكيرات: تم إرسال ({sent_cnt}) إشعار بريد إلكتروني.")
