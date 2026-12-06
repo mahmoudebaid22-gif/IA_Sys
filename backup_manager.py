@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 import zipfile
 from datetime import datetime
-from database import BASE_DIR, DB_PATH, EVIDENCE_DIR, AUDITOR_DOCS_DIR
+from database import BASE_DIR, EVIDENCE_DIR, AUDITOR_DOCS_DIR, clear_db_cache, create_point_in_time_snapshot, get_db_path
 from logger_setup import sys_logger
 
 LOCAL_BACKUP_DIR = os.path.join(BASE_DIR, "backups", "full_archives")
@@ -64,7 +64,7 @@ def create_full_zip_backup(conn=None, is_auto_daily: bool = False) -> dict:
 
     try:
         # 1. نسخ قاعدة البيانات بأمان أثناء التشغيل (WAL Safe)
-        src_conn = sqlite3.connect(DB_PATH, timeout=20.0)
+        src_conn = sqlite3.connect(get_db_path(), timeout=20.0)
         dst_conn = sqlite3.connect(temp_db_path)
         try:
             src_conn.backup(dst_conn)
@@ -154,3 +154,65 @@ def list_local_backups() -> list:
             })
     items.sort(key=lambda x: x["created_at"], reverse=True)
     return items
+
+
+def restore_full_zip_backup(zip_bytes: bytes) -> tuple[bool, str]:
+    """استعادة نسخة احتياطية كاملة (ZIP) بأمان مع التحقق من المسارات ولقطة أمان مسبقة."""
+    import io
+    import tempfile
+
+    if not zip_bytes:
+        return False, "❌ ملف النسخة الاحتياطية فارغ."
+
+    tmp_dir = tempfile.mkdtemp(prefix="qms_zip_restore_")
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            names = zf.namelist()
+            if "factory_audit.db" not in names:
+                return False, "❌ ملف الـ ZIP لا يحتوي على قاعدة البيانات (factory_audit.db)."
+
+            create_point_in_time_snapshot(label="before_zip_restore")
+
+            # استخراج قاعدة البيانات والتحقق من سلامتها عبر SQLite integrity_check
+            db_tmp = os.path.join(tmp_dir, "factory_audit.db")
+            with open(db_tmp, "wb") as out_db:
+                out_db.write(zf.read("factory_audit.db"))
+
+            chk_conn = sqlite3.connect(db_tmp, timeout=10.0)
+            try:
+                chk_res = chk_conn.execute("PRAGMA integrity_check").fetchone()
+                if not chk_res or str(chk_res[0]).lower() != "ok":
+                    return False, "❌ قاعدة البيانات داخل النسخة الاحتياطية تالفة."
+            finally:
+                chk_conn.close()
+
+            # استخراج المرفقات داخل evidence و auditor_docs مع منع Path Traversal
+            base_real = os.path.realpath(BASE_DIR)
+            for member in names:
+                norm_m = member.replace("\\", "/").lstrip("/")
+                if norm_m.endswith("/") or not norm_m:
+                    continue
+                if not (norm_m.startswith("evidence/") or norm_m.startswith("auditor_docs/")):
+                    continue
+                target_path = os.path.realpath(os.path.join(base_real, norm_m))
+                if os.path.commonpath([base_real, target_path]) != base_real:
+                    continue
+                os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                with open(target_path, "wb") as mf:
+                    mf.write(zf.read(member))
+
+            src_conn = sqlite3.connect(db_tmp, timeout=15.0)
+            dst_conn = sqlite3.connect(get_db_path(), timeout=15.0)
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+                src_conn.close()
+
+            clear_db_cache()
+            return True, "✅ تم استعادة النسخة الاحتياطية الكاملة (قاعدة البيانات + المرفقات) بنجاح."
+    except Exception as ex:
+        sys_logger.exception(f"ZIP restore failed: {ex}")
+        return False, f"❌ تعذر استعادة النسخة الاحتياطية: {ex}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)

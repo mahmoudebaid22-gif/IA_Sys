@@ -18,17 +18,133 @@ except ImportError:
 DB_PATH = os.path.join(BASE_DIR, "factory_audit.db")
 EVIDENCE_DIR = os.path.join(BASE_DIR, "evidence")
 AUDITOR_DOCS_DIR = os.path.join(BASE_DIR, "auditor_docs")
-DEFAULT_NETWORK_PATH = r"\\10.5.5.5\qa$\QA Master (First Paper)\HARA, IA and ETI Team Records\2026\HARA, IA and ETI Teams Qualifications\\"
+LOGOS_DIR = os.path.join(BASE_DIR, "logos")
+SNAPSHOTS_DIR = os.path.join(BASE_DIR, "backups", "snapshots")
+DEFAULT_NETWORK_PATH = ""
+
+DEFAULT_ORG_PROFILE = {
+    "org_name_ar": "منصة المراجعة الداخلية",
+    "org_name_en": "Internal Audit Platform",
+    "org_subtitle_ar": "النظام الإداري المتكامل — مؤشرات الامتثال، الأداء الزمني، وحوكمة ISO 19011",
+    "org_subtitle_en": "Integrated Management System — Compliance KPIs, Schedule SLA & ISO 19011 Governance",
+    "org_ims_title_ar": "النظام الإداري المتكامل (IMS)",
+    "org_unit_label_ar": "المصنع / الموقع",
+    "org_unit_label_en": "Site / Branch",
+    "org_standard_label": "ISO 9001:2015 / ISO 19011",
+    "org_company1_ar": "المؤسسة / الشركة الرئيسية",
+    "org_company1_en": "Enterprise Quality Management System",
+    "org_company2_ar": "",
+    "org_company2_en": "",
+    "org_logo1_path": "",
+    "org_logo2_path": "",
+    "form_code_f01": "IMS-IA-PLAN",
+    "form_code_f02": "IMP-IA-F02",
+    "form_code_f03": "IMP-IA-F03",
+    "form_code_f04": "IMP-IA-F04",
+    "form_issue_rev": "Issue: 1 / Rev.: 0",
+    "onboarding_completed": "1",
+}
+
+PERMISSION_DEFINITIONS = [
+    {"key": "view_dashboard", "group": "المؤشرات والتقارير", "group_en": "Dashboard & Reports", "label_ar": "عرض لوحة المؤشرات التنفيذية", "label_en": "View Executive Dashboard"},
+    {"key": "view_reports", "group": "المؤشرات والتقارير", "group_en": "Dashboard & Reports", "label_ar": "عرض وطباعة النماذج الرسمية A4", "label_en": "View & Print Official A4 Forms"},
+    {"key": "export_mrm", "group": "المؤشرات والتقارير", "group_en": "Dashboard & Reports", "label_ar": "تصدير حزمة مراجعة الإدارة (MRM)", "label_en": "Export Management Review Pack (MRM)"},
+    {"key": "view_plan", "group": "خطة توزيع المراجعين", "group_en": "Audit Plan", "label_ar": "استعراض خطة توزيع المراجعين", "label_en": "View Auditor Distribution Plan"},
+    {"key": "edit_plan", "group": "خطة توزيع المراجعين", "group_en": "Audit Plan", "label_ar": "إنشاء وتعديل جدول خطة المراجعات", "label_en": "Create & Edit Audit Plan"},
+    {"key": "approve_plan", "group": "خطة توزيع المراجعين", "group_en": "Audit Plan", "label_ar": "اعتماد وإغلاق خطط المراجعات الربعية", "label_en": "Approve & Lock Quarterly Plans"},
+    {"key": "delete_plan", "group": "خطة توزيع المراجعين", "group_en": "Audit Plan", "label_ar": "حذف صفوف من خطة المراجعات", "label_en": "Delete Audit Plan Rows"},
+    {"key": "exec_audit", "group": "تنفيذ المراجعات والتوقيع", "group_en": "Audit Execution & Sign-Off", "label_ar": "تنفيذ المراجعة الميدانية وتعبئة الفحص", "label_en": "Execute Field Audit & Checklist"},
+    {"key": "sign_auditor", "group": "تنفيذ المراجعات والتوقيع", "group_en": "Audit Execution & Sign-Off", "label_ar": "التوقيع الإلكتروني بصفة (مراجع داخلي)", "label_en": "Sign Electronically as Internal Auditor"},
+    {"key": "sign_auditee", "group": "تنفيذ المراجعات والتوقيع", "group_en": "Audit Execution & Sign-Off", "label_ar": "التوقيع الإلكتروني بصفة (مراجع عليه)", "label_en": "Sign Electronically as Auditee"},
+    {"key": "sign_qa_manager", "group": "تنفيذ المراجعات والتوقيع", "group_en": "Audit Execution & Sign-Off", "label_ar": "التوقيع الإلكتروني بصفة (مدير توكيد الجودة)", "label_en": "Sign Electronically as QA Manager"},
+    {"key": "reopen_closed_audit", "group": "تنفيذ المراجعات والتوقيع", "group_en": "Audit Execution & Sign-Off", "label_ar": "إعادة فتح مراجعة مغلقة (CLOSE → OPEN)", "label_en": "Reopen Closed Audit (CLOSE → OPEN)"},
+    {"key": "view_capa", "group": "الإجراءات التصحيحية (CAPA)", "group_en": "CAPA & Effectiveness", "label_ar": "الاطلاع على سجل CAPA", "label_en": "View CAPA Records"},
+    {"key": "manage_capa", "group": "الإجراءات التصحيحية (CAPA)", "group_en": "CAPA & Effectiveness", "label_ar": "الرد على CAPA ورفع الأدلة الميدانية", "label_en": "Respond to CAPA & Upload Evidence"},
+    {"key": "verify_capa_voe", "group": "الإجراءات التصحيحية (CAPA)", "group_en": "CAPA & Effectiveness", "label_ar": "التحقق من الفعالية (VoE) وإغلاق CAPA", "label_en": "Verify Effectiveness (VoE) & Close CAPA"},
+    {"key": "view_qualifications", "group": "تأهيل المراجعين", "group_en": "Auditor Qualifications", "label_ar": "عرض ملفات تأهيل المراجعين والشهادات", "label_en": "View Auditor Qualifications & Certs"},
+    {"key": "manage_qualifications", "group": "تأهيل المراجعين", "group_en": "Auditor Qualifications", "label_ar": "إدارة بيانات المراجعين ورفع الشهادات", "label_en": "Manage Auditors & Certificates"},
+    {"key": "view_master", "group": "قاعدة البيانات والمصانع", "group_en": "Database & Factories", "label_ar": "عرض البيانات المرجعية والأرشيف والمزامنة", "label_en": "View Master Data, Archive & Sync"},
+    {"key": "edit_master_db", "group": "قاعدة البيانات والمصانع", "group_en": "Database & Factories", "label_ar": "تعديل وإضافة وحذف سجلات قاعدة البيانات والمصانع", "label_en": "Edit, Add & Delete DB & Factory Records"},
+    {"key": "import_bulk_data", "group": "قاعدة البيانات والمصانع", "group_en": "Database & Factories", "label_ar": "استيراد Excel/CSV واستنساخ بيانات المصانع", "label_en": "Bulk Import Excel/CSV & Clone Factories"},
+    {"key": "run_sql_console", "group": "قاعدة البيانات والمصانع", "group_en": "Database & Factories", "label_ar": "تشغيل أداة SQL Console المتقدمة", "label_en": "Use Advanced SQL Console"},
+    {"key": "manage_users", "group": "إدارة النظام والأمان", "group_en": "System Admin & Security", "label_ar": "إدارة المستخدمين والأدوار والصلاحيات الفردية", "label_en": "Manage Users, Roles & Permissions"},
+    {"key": "view_audit_log", "group": "إدارة النظام والأمان", "group_en": "System Admin & Security", "label_ar": "عرض سجل التدقيق المركزي وسجل السيرفر", "label_en": "View Central Audit Log & Server Logs"},
+    {"key": "manage_system_ops", "group": "إدارة النظام والأمان", "group_en": "System Admin & Security", "label_ar": "إدارة النسخ الاحتياطي وإعدادات البريد والترويسة", "label_en": "Manage Backups, SMTP & Group Header"},
+]
+
+ALL_PERMISSION_KEYS = [p["key"] for p in PERMISSION_DEFINITIONS]
+
+DEFAULT_ROLE_DEFINITIONS = {
+    "admin": {
+        "role_name_ar": "مدير النظام (Admin)",
+        "role_name_en": "System Administrator (Admin)",
+        "description": "صلاحية كاملة على جميع شاشات النظام وقاعدة البيانات وإدارة المستخدمين",
+        "is_system": 1,
+        "permissions": {k: True for k in ALL_PERMISSION_KEYS},
+    },
+    "quality_manager": {
+        "role_name_ar": "مدير جودة (Quality Manager)",
+        "role_name_en": "Quality Manager",
+        "description": "إدارة خطط المراجعات واعتمادها والتوقيع كمدير جودة ومتابعة CAPA والتأهيل",
+        "is_system": 1,
+        "permissions": {
+            "view_dashboard": True, "view_reports": True, "export_mrm": True,
+            "view_plan": True, "edit_plan": True, "approve_plan": True, "delete_plan": True,
+            "exec_audit": True, "sign_auditor": True, "sign_auditee": False, "sign_qa_manager": True, "reopen_closed_audit": False,
+            "view_capa": True, "manage_capa": True, "verify_capa_voe": True,
+            "view_qualifications": True, "manage_qualifications": True,
+            "view_master": True, "edit_master_db": False, "import_bulk_data": False, "run_sql_console": False,
+            "manage_users": False, "view_audit_log": False, "manage_system_ops": False,
+        },
+    },
+    "auditor": {
+        "role_name_ar": "مراجع داخلي (Auditor)",
+        "role_name_en": "Internal Auditor",
+        "description": "استعراض الخطط وتنفيذ المراجعات الميدانية والتوقيع كمراجع والتحقق من CAPA",
+        "is_system": 1,
+        "permissions": {
+            "view_dashboard": True, "view_reports": True, "export_mrm": False,
+            "view_plan": True, "edit_plan": False, "approve_plan": False, "delete_plan": False,
+            "exec_audit": True, "sign_auditor": True, "sign_auditee": False, "sign_qa_manager": False, "reopen_closed_audit": False,
+            "view_capa": True, "manage_capa": True, "verify_capa_voe": True,
+            "view_qualifications": True, "manage_qualifications": False,
+            "view_master": False, "edit_master_db": False, "import_bulk_data": False, "run_sql_console": False,
+            "manage_users": False, "view_audit_log": False, "manage_system_ops": False,
+        },
+    },
+    "auditee": {
+        "role_name_ar": "جهة مراجع عليها (Auditee)",
+        "role_name_en": "Auditee Representative",
+        "description": "استعراض نتائج وملاحظات الإدارة والرد على CAPA والتوقيع كمراجع عليه",
+        "is_system": 1,
+        "permissions": {
+            "view_dashboard": True, "view_reports": True, "export_mrm": False,
+            "view_plan": True, "edit_plan": False, "approve_plan": False, "delete_plan": False,
+            "exec_audit": False, "sign_auditor": False, "sign_auditee": True, "sign_qa_manager": False, "reopen_closed_audit": False,
+            "view_capa": True, "manage_capa": True, "verify_capa_voe": False,
+            "view_qualifications": False, "manage_qualifications": False,
+            "view_master": False, "edit_master_db": False, "import_bulk_data": False, "run_sql_console": False,
+            "manage_users": False, "view_audit_log": False, "manage_system_ops": False,
+        },
+    },
+}
 
 _INIT_LOCK = threading.Lock()
 _TABLES_INITIALIZED = False
+_INITIALIZED_DB_PATH = None
+
+
+def get_db_path() -> str:
+    """إرجاع مسار قاعدة البيانات الفعلي مع دعم متغير البيئة AUDIT_DB_PATH للاختبارات المعزولة."""
+    env_p = str(os.environ.get("AUDIT_DB_PATH") or "").strip()
+    return env_p if env_p else DB_PATH
 
 
 def get_conn():
-    if not os.path.exists(DB_PATH):
-        st.error(f"⚠️ قاعدة البيانات غير موجودة في المسار: {DB_PATH}")
-        st.stop()
-    conn = sqlite3.connect(DB_PATH, timeout=15.0, check_same_thread=False)
+    db_file = get_db_path()
+    if not os.path.exists(db_file):
+        ensure_tables(force=True)
+    conn = sqlite3.connect(db_file, timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
@@ -86,8 +202,9 @@ def cached_query_rows(query: str, params: tuple = (), db_mtime: float = 0.0) -> 
 
 def get_db_mtime() -> float:
     """إرجاع أحدث وقت تعديل بين ملف قاعدة البيانات وملف -wal لضمان تحديث الكاش تلقائياً."""
+    db_file = get_db_path()
     mtimes = []
-    for path in (DB_PATH, f"{DB_PATH}-wal"):
+    for path in (db_file, f"{db_file}-wal"):
         try:
             if os.path.exists(path):
                 mtimes.append(os.path.getmtime(path))
@@ -342,7 +459,10 @@ def authenticate_user(conn, login_id: str, password_or_pin: str) -> tuple[dict |
 
 def create_daily_backup(max_keep: int = 30):
     """إنشاء نسخة احتياطية يومية تلقائية من قاعدة البيانات دون التأثير على البيانات الأصلية."""
-    if not os.path.exists(DB_PATH):
+    if os.environ.get("AUDIT_DB_PATH"):
+        return None
+    db_file = get_db_path()
+    if not os.path.exists(db_file):
         return None
     daily_dir = os.path.join(BASE_DIR, "backups", "daily")
     os.makedirs(daily_dir, exist_ok=True)
@@ -352,7 +472,7 @@ def create_daily_backup(max_keep: int = 30):
         return backup_file
 
     tmp_file = backup_file + ".tmp"
-    src_conn = sqlite3.connect(DB_PATH, timeout=15.0)
+    src_conn = sqlite3.connect(db_file, timeout=15.0)
     dst_conn = sqlite3.connect(tmp_file)
     try:
         src_conn.backup(dst_conn)
@@ -373,21 +493,258 @@ def create_daily_backup(max_keep: int = 30):
     return backup_file
 
 
+def _get_snapshots_dir() -> str:
+    env_snap = str(os.environ.get("AUDIT_SNAPSHOTS_DIR") or "").strip()
+    return env_snap if env_snap else SNAPSHOTS_DIR
+
+
+def create_point_in_time_snapshot(label: str = "pre_db_edit", max_keep: int = 30) -> str | None:
+    """إنشاء لقطة احتياطية فورية قبل أي تعديل أو حذف أو استيراد على قاعدة البيانات."""
+    db_file = get_db_path()
+    if not os.path.exists(db_file):
+        return None
+    snap_dir = _get_snapshots_dir()
+    os.makedirs(snap_dir, exist_ok=True)
+    safe_lbl = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in str(label or "snapshot"))[:40] or "snapshot"
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    snap_file = os.path.join(snap_dir, f"snap_{ts}_{safe_lbl}.db")
+    tmp_file = snap_file + ".tmp"
+    src_conn = sqlite3.connect(db_file, timeout=15.0)
+    dst_conn = sqlite3.connect(tmp_file)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    os.replace(tmp_file, snap_file)
+
+    try:
+        snap_files = sorted(
+            [f for f in os.listdir(snap_dir) if f.startswith("snap_") and f.endswith(".db")]
+        )
+        while len(snap_files) > max_keep:
+            oldest = snap_files.pop(0)
+            os.remove(os.path.join(snap_dir, oldest))
+    except Exception:
+        pass
+    return snap_file
+
+
+def list_db_snapshots() -> list[dict]:
+    """استرجاع قائمة اللقطات الاحتياطية الفورية المتاحة."""
+    snap_dir = _get_snapshots_dir()
+    if not os.path.isdir(snap_dir):
+        return []
+    out = []
+    for fname in sorted(os.listdir(snap_dir), reverse=True):
+        if fname.startswith("snap_") and fname.endswith(".db"):
+            fpath = os.path.join(snap_dir, fname)
+            if os.path.isfile(fpath):
+                st_info = os.stat(fpath)
+                out.append({
+                    "filename": fname,
+                    "size_mb": round(st_info.st_size / (1024 * 1024), 2),
+                    "created_at": datetime.fromtimestamp(st_info.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                })
+    return out
+
+
+def restore_db_snapshot(snapshot_filename: str) -> tuple[bool, str]:
+    """استعادة لقطة احتياطية محددة إلى قاعدة البيانات النشطة مع أخذ نسخة أمان قبل الاستعادة."""
+    snap_dir = _get_snapshots_dir()
+    safe_name = os.path.basename(str(snapshot_filename or "").strip())
+    snap_real = os.path.realpath(os.path.join(snap_dir, safe_name))
+    dir_real = os.path.realpath(snap_dir)
+    try:
+        if os.path.commonpath([dir_real, snap_real]) != dir_real or not os.path.isfile(snap_real):
+            return False, "❌ ملف اللقطة الاحتياطية غير موجود أو غير صالح."
+    except ValueError:
+        return False, "❌ مسار اللقطة الاحتياطية غير صالح."
+
+    db_file = get_db_path()
+    try:
+        create_point_in_time_snapshot(label="before_restore")
+        src_conn = sqlite3.connect(snap_real, timeout=15.0)
+        dst_conn = sqlite3.connect(db_file, timeout=15.0)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+        clear_db_cache()
+        return True, f"✅ تم استرجاع اللقطة ({safe_name}) بنجاح."
+    except Exception as ex:
+        return False, f"❌ تعذر استرجاع اللقطة: {ex}"
+
+
+def get_org_profile(conn=None) -> dict[str, str]:
+    """قراءة إعدادات هوية المؤسسة والشعارات وأكواد النماذج من app_config."""
+    prof = dict(DEFAULT_ORG_PROFILE)
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            conn = get_conn()
+        rows = conn.execute("SELECT cfg_key, cfg_value FROM app_config").fetchall()
+        cfg_map = {str(r["cfg_key"]): str(r["cfg_value"] or "") for r in rows}
+        for k in DEFAULT_ORG_PROFILE:
+            if k in cfg_map and (cfg_map[k] != "" or k in ("org_company2_ar", "org_company2_en", "org_logo1_path", "org_logo2_path", "onboarding_completed")):
+                prof[k] = cfg_map[k]
+        if not prof["org_subtitle_ar"] and cfg_map.get("group_subtitle_ar"):
+            prof["org_subtitle_ar"] = cfg_map["group_subtitle_ar"]
+        if not prof["org_subtitle_en"] and cfg_map.get("group_subtitle_en"):
+            prof["org_subtitle_en"] = cfg_map["group_subtitle_en"]
+    except Exception:
+        pass
+    finally:
+        if owns_conn and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return prof
+
+
+def save_org_logo(uploaded_file, slot: int = 1) -> str:
+    """حفظ شعار المؤسسة المرفوع محلياً داخل مجلد logos وإرجاع مساره النسبي."""
+    os.makedirs(LOGOS_DIR, exist_ok=True)
+    ext = os.path.splitext(str(getattr(uploaded_file, "name", "") or ""))[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise ValueError("❌ صيغة الشعار غير مدعومة. المسموح: PNG, JPG, JPEG, WEBP.")
+    raw_bytes = uploaded_file.getvalue()
+    filename = f"org_logo_{int(slot)}.png"
+    full_path = os.path.join(LOGOS_DIR, filename)
+    if HAS_PIL:
+        img = Image.open(io.BytesIO(raw_bytes))
+        if img.mode not in ("RGBA", "RGB"):
+            img = img.convert("RGBA")
+        if max(img.size) > 640:
+            img.thumbnail((640, 640), Image.Resampling.LANCZOS)
+        img.save(full_path, format="PNG", optimize=True)
+    else:
+        filename = f"org_logo_{int(slot)}{ext}"
+        full_path = os.path.join(LOGOS_DIR, filename)
+        with open(full_path, "wb") as f:
+            f.write(raw_bytes)
+    return os.path.join("logos", filename)
+
+
+def seed_iso9001_starter_pack(conn, site_name: str, site_code: str = "SITE-01") -> dict[str, int]:
+    """تهيئة حزمة بداية قياسية ISO 9001 لأي شركة جديدة (إدارات + وثائق + بنود فحص)."""
+    clean_site = " ".join(str(site_name or "").split()).strip()
+    if not clean_site:
+        raise ValueError("يرجى إدخال اسم الموقع / المصنع أولاً.")
+
+    conn.execute(
+        "INSERT OR IGNORE INTO factories_master (factory_code, factory_name, is_active) VALUES (?, ?, 1)",
+        (site_code.strip() or "SITE-01", clean_site),
+    )
+
+    starter_depts = [
+        ("الإدارة العليا وممثل الإدارة", "مدير الجودة / ممثل الإدارة", "QMS-MGT-01", "سياسة الجودة والأهداف الاستراتيجية", [
+            ("4.1 / 5.2", "هل تم تحديد سياق المنظمة وسياسة الجودة وإعلانها وفهمها لدى العاملين؟", "وثيقة سياق المنظمة وسياسة الجودة المعتمدة"),
+            ("9.3", "هل يتم عقد اجتماعات مراجعة الإدارة الدورية وتوثيق المخرجات والقرارات؟", "محاضر اجتماعات مراجعة الإدارة"),
+        ]),
+        ("توكيد ومراقبة الجودة", "مدير الجودة", "QMS-QA-01", "إجراء المراجعة الداخلية وضبط عدم المطابقة", [
+            ("8.6 / 8.7", "هل يتم فحص المنتجات/الخدمات وتوثيق حالات عدم المطابقة والإجراءات التصحيحية؟", "سجلات الفحص وتقارير عدم المطابقة CAPA"),
+            ("9.2", "هل يتم تنفيذ برنامج المراجعات الداخلية وفق خطة معتمدة بمراجعين مؤهلين؟", "خطة المراجعات وملفات تأهيل المراجعين"),
+        ]),
+        ("الإنتاج / العمليات", "مدير العمليات", "QMS-OP-01", "إجراء تخطيط وضبط العمليات", [
+            ("8.1 / 8.5", "هل تتوفر تعليمات التشغيل المحدثة في مواقع العمل ويتم الالتزام بها؟", "سجلات التشغيل اليومية وأوامر العمل"),
+            ("7.1.5", "هل أجهزة القياس والاختبار معايرة وموثقة بشهادات صالحة؟", "سجل وشهادات المعايرة الدورية"),
+        ]),
+        ("الموارد البشرية والتدريب", "مدير الموارد البشرية", "QMS-HR-01", "إجراء الجدارة والتدريب", [
+            ("7.2", "هل توجد خطة تدريب سنوية وسجلات كفاءة وتأهيل محدثة للموظفين؟", "سجلات التدريب وبطاقات الوصف الوظيفي"),
+        ]),
+        ("المشتريات والمخازن", "مدير سلاسل الإمداد", "QMS-SC-01", "إجراء تقييم الموردين والتخزين", [
+            ("8.4", "هل يتم تقييم واختيار الموردين المعتمدين ومراجعة أدائهم دورياً؟", "قائمة الموردين المعتمدين وتقارير التقييم"),
+        ]),
+    ]
+
+    cnt = {"depts": 0, "docs": 0, "chk": 0}
+    for d_name, mgr, d_code, doc_title, items in starter_depts:
+        c1 = conn.execute(
+            "INSERT OR IGNORE INTO departments_master (factory, department, manager_name, email) VALUES (?, ?, ?, '')",
+            (clean_site, d_name, mgr),
+        )
+        if c1.rowcount:
+            cnt["depts"] += 1
+        if not conn.execute(
+            "SELECT 1 FROM dept_documents WHERE factory = ? AND department = ? AND doc_code = ?",
+            (clean_site, d_name, d_code),
+        ).fetchone():
+            conn.execute(
+                "INSERT INTO dept_documents (factory, department, doc_title, doc_code, issue_no, rev_no) VALUES (?, ?, ?, ?, '1', '0')",
+                (clean_site, d_name, doc_title, d_code),
+            )
+            cnt["docs"] += 1
+        for clause_ref, q_txt, ev_txt in items:
+            if not conn.execute(
+                "SELECT 1 FROM dept_checklist WHERE factory = ? AND department = ? AND question_text = ?",
+                (clean_site, d_name, q_txt),
+            ).fetchone():
+                conn.execute(
+                    "INSERT INTO dept_checklist (factory, department, doc_code, question_text, default_evidence) VALUES (?, ?, ?, ?, ?)",
+                    (clean_site, d_name, d_code, q_txt, ev_txt),
+                )
+                cnt["chk"] += 1
+    conn.commit()
+    clear_db_cache()
+    return cnt
+
+
+def get_active_factories(conn, include_inactive: bool = False) -> list[str]:
+    """إرجاع قائمة المصانع المسجلة ديناميكياً من factories_master والجداول المرتبطة بدون قوائم ثابتة."""
+    names: list[str] = []
+    seen: set[str] = set()
+    try:
+        sql = (
+            "SELECT factory_name FROM factories_master ORDER BY id ASC"
+            if include_inactive
+            else "SELECT factory_name FROM factories_master WHERE COALESCE(is_active, 1) = 1 ORDER BY id ASC"
+        )
+        for r in conn.execute(sql).fetchall():
+            fn = " ".join(str(r["factory_name"] or "").split()).strip()
+            if fn and fn.lower() not in ("الكل", "all") and fn.lower() not in seen:
+                seen.add(fn.lower())
+                names.append(fn)
+    except Exception:
+        pass
+
+    if not names:
+        for q in (
+            "SELECT DISTINCT factory AS fn FROM departments_master WHERE TRIM(COALESCE(factory, '')) != ''",
+            "SELECT DISTINCT factory AS fn FROM audit_schedule WHERE TRIM(COALESCE(factory, '')) != ''",
+            "SELECT DISTINCT factory AS fn FROM audit_headers WHERE TRIM(COALESCE(factory, '')) != ''",
+        ):
+            try:
+                for r in conn.execute(q).fetchall():
+                    fn = " ".join(str(r["fn"] or "").split()).strip()
+                    if fn and fn.lower() not in ("الكل", "all") and fn.lower() not in seen:
+                        seen.add(fn.lower())
+                        names.append(fn)
+            except Exception:
+                pass
+    return names
+
+
 def ensure_tables(force: bool = False):
     """تهيئة الجداول والفهارس المساعدة مرة واحدة لكل تشغيل بدون المساس بأي بيانات أو أعمدة قائمة."""
-    global _TABLES_INITIALIZED
-    if _TABLES_INITIALIZED and not force:
+    global _TABLES_INITIALIZED, _INITIALIZED_DB_PATH
+    db_file = get_db_path()
+    if _TABLES_INITIALIZED and _INITIALIZED_DB_PATH == db_file and not force:
         return
 
     with _INIT_LOCK:
-        if _TABLES_INITIALIZED and not force:
+        if _TABLES_INITIALIZED and _INITIALIZED_DB_PATH == db_file and not force:
             return
 
-        if not os.path.exists(DB_PATH):
-            st.error(f"⚠️ قاعدة البيانات غير موجودة في المسار: {DB_PATH}")
-            st.stop()
+        is_brand_new_db = not os.path.exists(db_file)
+        if is_brand_new_db:
+            db_parent = os.path.dirname(os.path.abspath(db_file))
+            if db_parent:
+                os.makedirs(db_parent, exist_ok=True)
 
-        conn = sqlite3.connect(DB_PATH, timeout=15.0, check_same_thread=False)
+        conn = sqlite3.connect(db_file, timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA journal_mode=WAL;")
@@ -685,10 +1042,91 @@ def ensure_tables(force: bool = False):
                 "department": "TEXT DEFAULT ''",
                 "factory": "TEXT DEFAULT ''",
                 "email": "TEXT DEFAULT ''",
+                "scope_mode": "TEXT DEFAULT 'role_default'",
+                "allowed_factories_json": "TEXT DEFAULT '[]'",
+                "allowed_departments_json": "TEXT DEFAULT '[]'",
+                "must_change_password": "INTEGER DEFAULT 0",
             }
             for col_name, col_def in user_migrations.items():
                 if col_name not in cols_users:
                     cur.execute(f"ALTER TABLE users_sign ADD COLUMN {col_name} {col_def}")
+
+            # 9b. جداول المصانع المفتوحة، الأدوار المخصصة، والصلاحيات الفردية
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS factories_master (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    factory_code TEXT DEFAULT '',
+                    factory_name TEXT NOT NULL UNIQUE,
+                    factory_name_en TEXT DEFAULT '',
+                    is_active INTEGER DEFAULT 1,
+                    notes TEXT DEFAULT '',
+                    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+                )
+            """)
+            # تعبئة المصانع الحقيقية الموجودة مسبقاً في الجداول فقط (بدون إضافة أي بيانات تجريبية)
+            existing_facs = set()
+            for q_fac in (
+                "SELECT DISTINCT factory AS fn FROM departments_master",
+                "SELECT DISTINCT factory AS fn FROM audit_schedule",
+                "SELECT DISTINCT factory AS fn FROM audit_headers",
+                "SELECT DISTINCT factory AS fn FROM dept_checklist",
+                "SELECT DISTINCT factory AS fn FROM dept_documents",
+                "SELECT DISTINCT factory AS fn FROM auditors_team",
+                "SELECT DISTINCT factory_name AS fn FROM audit_archive",
+            ):
+                for fr in cur.execute(q_fac).fetchall():
+                    fn_c = " ".join(str(fr["fn"] or "").split()).strip()
+                    if fn_c and fn_c.lower() not in ("الكل", "all"):
+                        existing_facs.add(fn_c)
+            for idx_f, fn_c in enumerate(sorted(existing_facs), start=1):
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO factories_master (factory_code, factory_name, factory_name_en, is_active)
+                    VALUES (?, ?, ?, 1)
+                    """,
+                    (f"FAC-{idx_f:02d}", fn_c, ""),
+                )
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS roles_master (
+                    role_key TEXT PRIMARY KEY,
+                    role_name_ar TEXT NOT NULL,
+                    role_name_en TEXT DEFAULT '',
+                    permissions_json TEXT NOT NULL,
+                    is_system INTEGER DEFAULT 0,
+                    description TEXT DEFAULT '',
+                    updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+                )
+            """)
+            for r_key, r_def in DEFAULT_ROLE_DEFINITIONS.items():
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO roles_master (
+                        role_key, role_name_ar, role_name_en, permissions_json, is_system, description
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        r_key,
+                        r_def["role_name_ar"],
+                        r_def["role_name_en"],
+                        json.dumps(r_def["permissions"], ensure_ascii=False),
+                        int(r_def.get("is_system", 1)),
+                        r_def.get("description", ""),
+                    ),
+                )
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS user_permissions (
+                    user_id INTEGER NOT NULL,
+                    perm_key TEXT NOT NULL,
+                    is_allowed INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+                    updated_by TEXT DEFAULT '',
+                    PRIMARY KEY (user_id, perm_key),
+                    FOREIGN KEY (user_id) REFERENCES users_sign(id) ON DELETE CASCADE
+                )
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_user_perms_uid ON user_permissions(user_id)")
 
             # تعبئة username و role الافتراضيين للسجلات القديمة وتنظيف أي تكرار قبل الفهرس الفريد
             cur.execute("""
@@ -732,7 +1170,7 @@ def ensure_tables(force: bool = False):
             # تحديث قائمة الأعمدة بعد الإضافة للتحقق من وجود pin_hash (قد يكون NOT NULL في الجداول القديمة)
             cols_users_latest = {r[1] for r in cur.execute("PRAGMA table_info(users_sign)").fetchall()}
 
-            # إنشاء حساب مدير نظام افتراضي (admin / admin123) إن لم يوجد أي حساب admin نشط (بدون كتابة pin_hash غير مملح)
+            # إنشاء حساب مدير نظام افتراضي (admin / admin123) إن لم يوجد أي حساب admin نشط
             has_admin = cur.execute(
                 "SELECT COUNT(*) FROM users_sign WHERE LOWER(TRIM(COALESCE(role, ''))) = 'admin' AND is_active = 1"
             ).fetchone()[0]
@@ -745,18 +1183,40 @@ def ensure_tables(force: bool = False):
                     (admin_uname,),
                 ).fetchone():
                     admin_uname = f"admin_{secrets.token_hex(2)}"
+                must_chg = 1 if is_brand_new_db else 0
                 if "pin_hash" in cols_users_latest:
                     cur.execute("""
                         INSERT INTO users_sign (
-                            full_name, username, role, department, factory, is_active, pin_hash, pin_pbkdf2, pin_migrated_at
-                        ) VALUES ('مدير النظام', ?, 'admin', 'نظم المعلومات والجودة', 'الكل', 1, '', ?, ?)
-                    """, (admin_uname, default_admin_pbkdf2, now_ts))
+                            full_name, username, role, department, factory, is_active, must_change_password, pin_hash, pin_pbkdf2, pin_migrated_at
+                        ) VALUES ('مدير النظام', ?, 'admin', 'الجودة ونظم المعلومات', 'الكل', 1, ?, '', ?, ?)
+                    """, (admin_uname, must_chg, default_admin_pbkdf2, now_ts))
                 else:
                     cur.execute("""
                         INSERT INTO users_sign (
-                            full_name, username, role, department, factory, is_active, pin_pbkdf2, pin_migrated_at
-                        ) VALUES ('مدير النظام', ?, 'admin', 'نظم المعلومات والجودة', 'الكل', 1, ?, ?)
-                    """, (admin_uname, default_admin_pbkdf2, now_ts))
+                            full_name, username, role, department, factory, is_active, must_change_password, pin_pbkdf2, pin_migrated_at
+                        ) VALUES ('مدير النظام', ?, 'admin', 'الجودة ونظم المعلومات', 'الكل', 1, ?, ?, ?)
+                    """, (admin_uname, must_chg, default_admin_pbkdf2, now_ts))
+
+            # تهيئة هوية المؤسسة في app_config: للبيانات القديمة نحافظ على الترويسة الحالية، وللعملاء الجدد تكون عامة + تفعيل معالج التأسيس
+            if is_brand_new_db:
+                for k_org, v_org in DEFAULT_ORG_PROFILE.items():
+                    if k_org == "onboarding_completed":
+                        v_org = "0"
+                    cur.execute("INSERT OR IGNORE INTO app_config (cfg_key, cfg_value) VALUES (?, ?)", (k_org, v_org))
+            else:
+                has_legacy_first = "فيرست ورق" in existing_facs
+                legacy_defaults = dict(DEFAULT_ORG_PROFILE)
+                if has_legacy_first:
+                    legacy_defaults.update({
+                        "org_company1_ar": "شركة باك لاين للتنمية الصناعية ش.م.م",
+                        "org_company1_en": "Pack Line Co. For Industrial Development S.A.E",
+                        "org_company2_ar": "شركة فيرست للتنمية الصناعية ش.م.م",
+                        "org_company2_en": "First Co. For Industrial Development S.A.E",
+                        "org_logo1_path": "packline.png",
+                        "org_logo2_path": "first.png",
+                    })
+                for k_org, v_org in legacy_defaults.items():
+                    cur.execute("INSERT OR IGNORE INTO app_config (cfg_key, cfg_value) VALUES (?, ?)", (k_org, v_org))
 
             # 10. فهارس الأداء
             cur.execute("CREATE INDEX IF NOT EXISTS idx_sched_plan_key ON audit_schedule(plan_key)")
@@ -784,7 +1244,7 @@ def ensure_tables(force: bool = False):
                 """, (p_key, fac_name))
 
             count_sched = cur.execute("SELECT COUNT(*) FROM audit_schedule").fetchone()[0]
-            if count_sched == 0:
+            if count_sched == 0 and (not is_brand_new_db or os.environ.get("AUDIT_SEED_SAMPLE") == "1"):
                 default_factory = "فيرست ورق"
                 try:
                     f_row = cur.execute("SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL LIMIT 1").fetchone()
@@ -837,6 +1297,7 @@ def ensure_tables(force: bool = False):
             pass
 
         _TABLES_INITIALIZED = True
+        _INITIALIZED_DB_PATH = db_file
 
 
 def _extract_question_base(nc_desc: str) -> str:

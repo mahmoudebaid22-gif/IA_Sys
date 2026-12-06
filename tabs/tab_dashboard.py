@@ -1,30 +1,27 @@
 import json
 from datetime import datetime
 import streamlit as st
-from auth import get_user_scope, has_permission
-from database import cached_query_rows, get_db_mtime
-from utils import QUARTERS_LIST, format_date_ar, clean_text
+from auth import get_user_scope, has_permission, matches_user_scope
+from database import cached_query_rows, get_active_factories, get_db_mtime, get_org_profile
+from i18n import get_lang, get_theme, t
+from ui_components import render_page_header
+from utils import QUARTERS_LIST, format_date_ar, clean_text, get_offline_vendor_bundle
 
 
 def _matches_scope(row_fac: str, row_dept: str, scope: dict) -> bool:
-    if not scope.get("is_restricted"):
-        return True
-    s_fac = clean_text(scope.get("factory") or "").lower()
-    s_dept = clean_text(scope.get("department") or "").lower()
-    if not s_dept:
-        return False
-    r_fac = clean_text(row_fac or "").lower()
-    r_dept = clean_text(row_dept or "").lower()
-
-    fac_ok = (not s_fac) or (s_fac in ("الكل", "all")) or (r_fac == s_fac)
-    dept_ok = r_dept == s_dept
-    return fac_ok and dept_ok
+    return matches_user_scope(row_fac, row_dept, scope=scope)
 
 
 def render_tab_dashboard(conn):
     if not has_permission("view_dashboard"):
         st.error("⛔ غير مصرح لك بعرض لوحة المؤشرات التنفيذية.")
         return
+
+    render_page_header(
+        t("لوحة المؤشرات التنفيذية والتحليلية"),
+        t("متابعة نسب إغلاق الخطة، الالتزام الزمني، وتحليل حالات عدم المطابقة والـ CAPA"),
+        badge_text="Executive Analytics & KPIs",
+    )
 
     today_dt = datetime.now().date()
     curr_year = today_dt.year
@@ -160,10 +157,15 @@ def render_tab_dashboard(conn):
         list(set([curr_year] + [x["year"] for x in schedule_records] + [x["year"] for x in archive_records])),
         reverse=True,
     )
+    registered_factories = get_active_factories(conn, include_inactive=False)
+    if scope.get("is_restricted") and scope.get("factories"):
+        allowed_f_set = {clean_text(x).lower() for x in scope.get("factories", [])}
+        registered_factories = [f for f in registered_factories if clean_text(f).lower() in allowed_f_set]
     factories_set = sorted(
         list(
             set(
-                [x["factory"] for x in depts_rows if x.get("factory")]
+                registered_factories
+                + [x["factory"] for x in depts_rows if x.get("factory")]
                 + [x["factory"] for x in schedule_records if x["factory"]]
             )
         )
@@ -206,23 +208,36 @@ def render_tab_dashboard(conn):
     }
 
     payload_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    ui_lang = get_lang()
+    ui_theme = get_theme()
+    html_dir = "ltr" if ui_lang == "en" else "rtl"
+    body_cls = (
+        "bg-[#0B1120] text-[#E2E8F0] min-h-screen pb-8"
+        if ui_theme == "dark"
+        else "bg-[#F3F5F8] text-[#1E293B] min-h-screen pb-8"
+    )
+
+    org_prof = get_org_profile(conn)
+    vendor_bundle = get_offline_vendor_bundle()
+    sub_ar_js = json.dumps(org_prof.get("org_subtitle_ar") or "", ensure_ascii=False)[1:-1]
+    sub_en_js = json.dumps(org_prof.get("org_subtitle_en") or "", ensure_ascii=False)[1:-1]
 
     html_code = f'''<!DOCTYPE html>
-<html lang="ar" dir="rtl" class="dark">
+<html lang="{ui_lang}" dir="{html_dir}" class="{ui_theme}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+__OFFLINE_FONTS_TAG__
+__OFFLINE_FA_TAG__
+__OFFLINE_TW_TAG__
+__OFFLINE_CHART_TAG__
 <script>
 tailwind.config = {{
     darkMode: 'class',
     theme: {{
         extend: {{
             fontFamily: {{
-                sans: ['Cairo', 'Inter', 'sans-serif'],
+                sans: ['IBM Plex Sans Arabic', 'Inter', 'sans-serif'],
                 en: ['Inter', 'sans-serif']
             }}
         }}
@@ -231,10 +246,11 @@ tailwind.config = {{
 </script>
 <style>
 body {{
-    font-family: 'Cairo', 'Inter', sans-serif;
+    font-family: 'IBM Plex Sans Arabic', 'Inter', 'Segoe UI', Tahoma, sans-serif;
     transition: background-color 0.25s, color 0.25s;
     margin: 0;
     padding: 0;
+    overflow-x: hidden;
 }}
 .chart-container {{
     position: relative;
@@ -242,73 +258,149 @@ body {{
     height: 300px;
 }}
 ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
-::-webkit-scrollbar-track {{ background: rgba(15, 23, 42, 0.5); }}
-::-webkit-scrollbar-thumb {{ background: #334155; border-radius: 4px; }}
+::-webkit-scrollbar-track {{ background: transparent; }}
+::-webkit-scrollbar-thumb {{ background: #CBD5E1; border-radius: 4px; }}
 .glass-panel {{
-    background: rgba(30, 41, 59, 0.78);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #111827;
+    border: 1px solid #334155;
+    border-radius: 10px !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28) !important;
+}}
+.light body, html.light body {{
+    background-color: #F3F5F8 !important;
+    color: #1E293B !important;
 }}
 .light .glass-panel {{
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(15, 23, 42, 0.09);
+    background: #FFFFFF !important;
+    background-image: none !important;
+    backdrop-filter: none;
+    border: 1px solid #DCE2EA !important;
+    border-radius: 10px !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}}
+.light .text-white {{ color: #0F172A !important; }}
+.light .text-slate-100 {{ color: #0F172A !important; }}
+.light .text-slate-200 {{ color: #1E293B !important; }}
+.light .text-slate-300 {{ color: #334155 !important; }}
+.light .text-slate-400 {{ color: #64748B !important; }}
+.light .text-slate-500 {{ color: #64748B !important; }}
+.light .bg-slate-950,
+.light .bg-slate-950\\/60,
+.light .bg-slate-950\\/40,
+.light .bg-slate-900,
+.light .bg-slate-900\\/90,
+.light .bg-slate-900\\/60 {{
+    background-color: #F8FAFC !important;
+}}
+.light .bg-slate-800 {{
+    background-color: #F1F5F9 !important;
+}}
+.light .hover\\:bg-slate-700:hover {{
+    background-color: #E2E8F0 !important;
+}}
+.light .hover\\:bg-slate-900\\/60:hover {{
+    background-color: #F1F5F9 !important;
+}}
+.light .border-slate-800,
+.light .border-slate-800\\/80,
+.light .border-slate-700 {{
+    border-color: #DCE2EA !important;
+}}
+.light .divide-slate-800\\/60 > :not([hidden]) ~ :not([hidden]) {{
+    border-color: #E2E8F0 !important;
+}}
+.light select, .light input[type="text"] {{
+    background-color: #FFFFFF !important;
+    color: #1E293B !important;
+    border-color: #DCE2EA !important;
+}}
+.light .text-emerald-400 {{ color: #183B63 !important; }}
+.light .text-teal-400 {{ color: #15803D !important; }}
+.light .text-cyan-300, .light .text-cyan-400 {{ color: #183B63 !important; }}
+/* توحيد مظهر جدول اللوحة التنفيذية مع تصميم Stitch للجداول القياسية */
+#master-table {{
+    border-collapse: collapse !important;
+    font-size: 13px !important;
+}}
+#master-table thead,
+.light #master-table thead,
+.light #master-table thead.bg-slate-900\\/90 {{
+    background-color: #183B63 !important;
+    color: #FFFFFF !important;
+}}
+#master-table thead th,
+.light #master-table thead th {{
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    font-weight: 600 !important;
+    padding: 12px 13px !important;
+    border-bottom: 2px solid #102A43 !important;
+}}
+.light #master-table tbody {{
+    background-color: #FFFFFF !important;
+}}
+.light #master-table tbody tr:nth-child(even) {{
+    background-color: #F8FAFC !important;
+}}
+.light #master-table tbody tr:hover {{
+    background-color: #EEF4FB !important;
+}}
+#master-table tbody tr.dash-row-overdue {{
+    background-color: rgba(185, 28, 28, 0.16) !important;
+}}
+.light #master-table tbody tr.dash-row-overdue {{
+    background-color: #FEF2F2 !important;
+}}
+#master-table tbody td {{
+    padding: 11px 13px !important;
+    vertical-align: middle !important;
+}}
+.light .text-amber-400 {{ color: #B45309 !important; }}
+.light .text-rose-400 {{ color: #B91C1C !important; }}
+.light header .bg-gradient-to-tr {{
+    background: #183B63 !important;
+    box-shadow: none !important;
+}}
+.light header .bg-gradient-to-tr i {{
+    color: #FFFFFF !important;
+}}
+.light #btn-export-pdf, .light button.bg-emerald-600 {{
+    color: #FFFFFF !important;
+}}
+.light button.bg-emerald-600 {{
+    background-color: #183B63 !important;
+    box-shadow: none !important;
+}}
+.light button.bg-emerald-600:hover {{
+    background-color: #122D4C !important;
 }}
 @media print {{
     .no-print {{ display: none !important; }}
 }}
 </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen pb-10">
+<body class="{body_cls}">
 
-<!-- Top Executive Header -->
-<header class="glass-panel border-b border-slate-800 shadow-xl rounded-2xl mx-2 mt-2">
-    <div class="max-w-full mx-auto px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div class="flex items-center gap-3.5">
-            <div class="p-3 bg-gradient-to-tr from-emerald-600 to-teal-500 rounded-xl shadow-lg shadow-emerald-900/40">
-                <i class="fa-solid fa-shield-halved text-2xl text-white"></i>
-            </div>
-            <div>
-                <h1 id="app-title" class="text-xl sm:text-2xl font-black text-white tracking-wide">
-                    منصة المراجعة الداخلية
-                </h1>
-                <p id="app-subtitle" class="text-xs sm:text-sm text-slate-400 font-medium">
-                    باك لاين & فيرست — مؤشرات الامتثال، الأداء الزمني، وحوكمة ISO 19011
-                </p>
-            </div>
-        </div>
-
-        <div class="flex items-center gap-2 flex-wrap no-print">
-            <button onclick="toggleLanguage()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-bold flex items-center gap-2 transition cursor-pointer">
-                <i class="fa-solid fa-language text-emerald-400"></i>
-                <span id="lang-label">English</span>
-            </button>
-            <button onclick="toggleTheme()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-bold flex items-center gap-2 transition cursor-pointer">
-                <i class="fa-solid fa-moon text-amber-400" id="theme-icon"></i>
-                <span id="theme-label">الوضع المظلم</span>
-            </button>
-            <button onclick="window.print()" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold shadow-md shadow-emerald-900/40 flex items-center gap-2 transition cursor-pointer">
-                <i class="fa-solid fa-print"></i>
-                <span id="btn-export-pdf">طباعة التقرير</span>
-            </button>
-        </div>
-    </div>
-</header>
-
-<main class="max-w-full mx-auto px-2 mt-4 space-y-5">
+<main class="max-w-full mx-auto px-0 mt-0 space-y-4">
 
     <!-- Global Interactive Filter Bar (5 Filters) -->
-    <section class="glass-panel p-4 rounded-2xl shadow-lg no-print">
-        <div class="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-2">
+    <section class="glass-panel p-4 rounded-[10px] no-print">
+        <div class="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-2 flex-wrap gap-2">
             <div class="flex items-center gap-2">
                 <i class="fa-solid fa-filter text-emerald-400 text-sm"></i>
-                <h2 id="filter-title" class="text-xs sm:text-sm font-bold text-slate-200 uppercase tracking-wider">تصفية البيانات المباشرة (Live Filtering)</h2>
+                <h2 id="filter-title" class="text-xs sm:text-sm font-bold text-slate-200 uppercase tracking-wider">{t("تصفية البيانات المباشرة (Live Filtering)")}</h2>
                 <span id="active-filter-badge" class="hidden px-2 py-0.5 text-[11px] bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30 font-bold">مُفعّل</span>
             </div>
-            <button onclick="resetFilters()" class="text-xs text-slate-400 hover:text-rose-400 transition flex items-center gap-1 cursor-pointer font-semibold">
-                <i class="fa-solid fa-rotate-left"></i>
-                <span id="btn-reset-filters">إعادة ضبط الفلاتر</span>
-            </button>
+            <div class="flex items-center gap-3 flex-wrap">
+                <button onclick="resetFilters()" class="text-xs text-slate-400 hover:text-rose-400 transition flex items-center gap-1 cursor-pointer font-semibold">
+                    <i class="fa-solid fa-rotate-left"></i>
+                    <span id="btn-reset-filters">إعادة ضبط الفلاتر</span>
+                </button>
+                <button onclick="window.print()" class="px-3 py-1.5 bg-[#183B63] hover:bg-[#122D4C] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fa-solid fa-print"></i>
+                    <span id="btn-export-pdf">{t("طباعة التقرير")}</span>
+                </button>
+            </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -634,8 +726,8 @@ body {{
 
 <script>
 const DB = {payload_json};
-let currentLang = 'ar';
-let currentTheme = 'dark';
+let currentLang = '{ui_lang}';
+let currentTheme = '{ui_theme}';
 let charts = {{}};
 let currentPage = 1;
 const pageSize = 12;
@@ -659,7 +751,7 @@ const I18N = {{
     ar: {{
         langLabel: 'English',
         appTitle: 'منصة المراجعة الداخلية',
-        appSubtitle: 'باك لاين & فيرست — مؤشرات الامتثال، الأداء الزمني، وحوكمة ISO 19011',
+        appSubtitle: '__ORG_SUB_AR__',
         themeDark: 'الوضع المظلم',
         themeLight: 'الوضع المضيء',
         btnPrint: 'طباعة التقرير',
@@ -732,7 +824,7 @@ const I18N = {{
     en: {{
         langLabel: 'العربية',
         appTitle: 'Executive Internal Audit Analytics Dashboard (IMS)',
-        appSubtitle: 'Pack Line & First — Compliance KPIs, Schedule SLA & ISO 19011 Governance',
+        appSubtitle: '__ORG_SUB_EN__',
         themeDark: 'Dark Mode',
         themeLight: 'Light Mode',
         btnPrint: 'Print Report',
@@ -1185,14 +1277,15 @@ function renderTable() {{
             const pDisp = isAr ? escapeHtml(r.planned_ar) : escapeHtml(r.planned_date || '-');
             const aDisp = isAr ? escapeHtml(r.actual_ar) : escapeHtml(r.actual_date || '-');
 
-            return `<tr class="hover:bg-slate-900/60 transition">
+            const rowOverdueCls = r.is_overdue ? 'dash-row-overdue ' : '';
+            return `<tr class="${{rowOverdueCls}}hover:bg-slate-900/60 transition">
                 <td class="py-2.5 px-3 text-center font-mono text-slate-500">${{start + i + 1}}</td>
                 <td class="py-2.5 px-3 font-semibold">${{escapeHtml(r.factory)}}</td>
                 <td class="py-2.5 px-3 font-bold text-white">${{escapeHtml(r.department)}}</td>
                 <td class="py-2.5 px-3 text-cyan-300 font-semibold">${{escapeHtml(r.auditor || '-')}}</td>
                 <td class="py-2.5 px-3">${{escapeHtml(r.quarter)}}</td>
-                <td class="py-2.5 px-3 font-mono">${{pDisp}}</td>
-                <td class="py-2.5 px-3 font-mono text-emerald-400">${{aDisp}}</td>
+                <td class="py-2.5 px-3 font-mono" dir="ltr">${{pDisp}}</td>
+                <td class="py-2.5 px-3 font-mono text-emerald-400" dir="ltr">${{aDisp}}</td>
                 <td class="py-2.5 px-3 text-center font-mono font-bold">${{r.sigs}}/5</td>
                 <td class="py-2.5 px-3 text-center">${{badge}}</td>
             </tr>`;
@@ -1228,8 +1321,12 @@ function exportJSON() {{
     a.click();
 }}
 
-function toggleLanguage() {{
-    currentLang = currentLang === 'ar' ? 'en' : 'ar';
+function _setTxt(id, val) {{
+    const el = document.getElementById(id);
+    if (el) el.innerText = val;
+}}
+
+function applyLangToUI() {{
     const isAr = currentLang === 'ar';
     const t = I18N[currentLang];
 
@@ -1237,80 +1334,87 @@ function toggleLanguage() {{
     document.documentElement.dir = isAr ? 'rtl' : 'ltr';
     document.getElementById('master-table').className = `w-full text-xs text-slate-300 ${{isAr ? 'text-right' : 'text-left'}}`;
 
-    document.getElementById('lang-label').innerText = t.langLabel;
-    document.getElementById('app-title').innerText = t.appTitle;
-    document.getElementById('app-subtitle').innerText = t.appSubtitle;
-    document.getElementById('theme-label').innerText = currentTheme === 'dark' ? t.themeDark : t.themeLight;
-    document.getElementById('btn-export-pdf').innerText = t.btnPrint;
+    _setTxt('lang-label', t.langLabel);
+    _setTxt('app-title', t.appTitle);
+    _setTxt('app-subtitle', t.appSubtitle);
+    _setTxt('theme-label', currentTheme === 'dark' ? t.themeDark : t.themeLight);
+    _setTxt('btn-export-pdf', t.btnPrint);
 
-    document.getElementById('filter-title').innerText = t.filterTitle;
-    document.getElementById('active-filter-badge').innerText = t.filterBadge;
-    document.getElementById('btn-reset-filters').innerText = t.btnReset;
-    document.getElementById('lbl-filter-factory').innerText = t.lblFactory;
-    document.getElementById('lbl-filter-year').innerText = t.lblYear;
-    document.getElementById('lbl-filter-quarter').innerText = t.lblQuarter;
-    document.getElementById('lbl-filter-dept').innerText = t.lblDept;
-    document.getElementById('lbl-filter-auditor').innerText = t.lblAuditor;
+    _setTxt('filter-title', t.filterTitle);
+    _setTxt('active-filter-badge', t.filterBadge);
+    _setTxt('btn-reset-filters', t.btnReset);
+    _setTxt('lbl-filter-factory', t.lblFactory);
+    _setTxt('lbl-filter-year', t.lblYear);
+    _setTxt('lbl-filter-quarter', t.lblQuarter);
+    _setTxt('lbl-filter-dept', t.lblDept);
+    _setTxt('lbl-filter-auditor', t.lblAuditor);
 
-    document.getElementById('kpi-t-1').innerText = t.kpi1;
-    document.getElementById('kpi-t-2').innerText = t.kpi2;
-    document.getElementById('kpi-t-3').innerText = t.kpi3;
-    document.getElementById('kpi-t-4').innerText = t.kpi4;
-    document.getElementById('kpi-t-5').innerText = t.kpi5;
+    _setTxt('kpi-t-1', t.kpi1);
+    _setTxt('kpi-t-2', t.kpi2);
+    _setTxt('kpi-t-3', t.kpi3);
+    _setTxt('kpi-t-4', t.kpi4);
+    _setTxt('kpi-t-5', t.kpi5);
 
-    document.getElementById('ch-title-trend').innerText = t.chTrendT;
-    document.getElementById('ch-sub-trend').innerText = t.chTrendS;
-    document.getElementById('leg-nc').innerText = t.legNc;
-    document.getElementById('trend-foot-1').innerHTML = `<i class="fa-solid fa-circle-info text-emerald-400 ${{isAr ? 'ml-1' : 'mr-1'}}"></i> ${{escapeHtml(t.trendFoot1)}}`;
+    _setTxt('ch-title-trend', t.chTrendT);
+    _setTxt('ch-sub-trend', t.chTrendS);
+    _setTxt('leg-nc', t.legNc);
+    const tf1 = document.getElementById('trend-foot-1');
+    if (tf1) tf1.innerHTML = `<i class="fa-solid fa-circle-info text-emerald-400 ${{isAr ? 'ml-1' : 'mr-1'}}"></i> ${{escapeHtml(t.trendFoot1)}}`;
 
-    document.getElementById('ch-title-aud').innerText = t.chAudT;
-    document.getElementById('ch-sub-aud').innerText = t.chAudS;
-    document.getElementById('aud-insight-foot').innerText = t.audFoot;
+    _setTxt('ch-title-aud', t.chAudT);
+    _setTxt('ch-sub-aud', t.chAudS);
+    _setTxt('aud-insight-foot', t.audFoot);
 
-    document.getElementById('ch-title-dept').innerText = t.chDeptT;
-    document.getElementById('ch-sub-dept').innerText = t.chDeptS;
-    document.getElementById('badge-top-dept').innerText = t.badgeDept;
+    _setTxt('ch-title-dept', t.chDeptT);
+    _setTxt('ch-sub-dept', t.chDeptS);
+    _setTxt('badge-top-dept', t.badgeDept);
 
-    document.getElementById('ch-title-docs').innerText = t.chDocsT;
-    document.getElementById('ch-sub-docs').innerText = t.chDocsS;
+    _setTxt('ch-title-docs', t.chDocsT);
+    _setTxt('ch-sub-docs', t.chDocsS);
 
-    document.getElementById('sim-title').innerText = t.simTitle;
-    document.getElementById('sim-sub').innerText = t.simSub;
-    document.getElementById('sim-badge').innerHTML = `<i class="fa-solid fa-bolt text-amber-400 ${{isAr ? 'ml-1' : 'mr-1'}}"></i> ${{escapeHtml(t.simBadge)}}`;
-    document.getElementById('sim-l-1').innerText = t.simL1;
-    document.getElementById('sim-l-2').innerText = t.simL2;
-    document.getElementById('sim-l-3').innerText = t.simL3;
-    document.getElementById('sim-r-1').innerText = t.simR1;
-    document.getElementById('sim-r-1-sub').innerText = t.simR1Sub;
-    document.getElementById('sim-r-2').innerText = t.simR2;
-    document.getElementById('sim-r-2-sub').innerText = t.simR2Sub;
-    document.getElementById('sim-r-3').innerText = t.simR3;
-    document.getElementById('sim-r-3-sub').innerText = t.simR3Sub;
-    document.getElementById('sim-r-4').innerText = t.simR4;
-    document.getElementById('sim-note-title-txt').innerText = t.simNoteT;
-    document.getElementById('sim-cap-lbl').innerText = t.simCapLbl;
+    _setTxt('sim-title', t.simTitle);
+    _setTxt('sim-sub', t.simSub);
+    const sb = document.getElementById('sim-badge');
+    if (sb) sb.innerHTML = `<i class="fa-solid fa-bolt text-amber-400 ${{isAr ? 'ml-1' : 'mr-1'}}"></i> ${{escapeHtml(t.simBadge)}}`;
+    _setTxt('sim-l-1', t.simL1);
+    _setTxt('sim-l-2', t.simL2);
+    _setTxt('sim-l-3', t.simL3);
+    _setTxt('sim-r-1', t.simR1);
+    _setTxt('sim-r-1-sub', t.simR1Sub);
+    _setTxt('sim-r-2', t.simR2);
+    _setTxt('sim-r-2-sub', t.simR2Sub);
+    _setTxt('sim-r-3', t.simR3);
+    _setTxt('sim-r-3-sub', t.simR3Sub);
+    _setTxt('sim-r-4', t.simR4);
+    _setTxt('sim-note-title-txt', t.simNoteT);
+    _setTxt('sim-cap-lbl', t.simCapLbl);
 
-    document.getElementById('exec-t').innerText = t.execT;
-    document.getElementById('exec-s').innerText = t.execS;
-    document.getElementById('card-1-t').innerText = t.card1T;
-    document.getElementById('card-2-t').innerText = t.card2T;
-    document.getElementById('card-3-t').innerText = t.card3T;
-    document.getElementById('card-4-t').innerText = t.card4T;
+    _setTxt('exec-t', t.execT);
+    _setTxt('exec-s', t.execS);
+    _setTxt('card-1-t', t.card1T);
+    _setTxt('card-2-t', t.card2T);
+    _setTxt('card-3-t', t.card3T);
+    _setTxt('card-4-t', t.card4T);
 
-    document.getElementById('tbl-title').innerText = t.tblTitle;
-    document.getElementById('tbl-sub').innerText = t.tblSub;
-    document.getElementById('tbl-search').placeholder = t.tblSearch;
-    document.getElementById('th-factory').innerText = t.thFactory;
-    document.getElementById('th-dept').innerText = t.thDept;
-    document.getElementById('th-auditor').innerText = t.thAuditor;
-    document.getElementById('th-quarter').innerText = t.thQuarter;
-    document.getElementById('th-planned').innerText = t.thPlanned;
-    document.getElementById('th-actual').innerText = t.thActual;
-    document.getElementById('th-sigs').innerText = t.thSigs;
-    document.getElementById('th-status').innerText = t.thStatus;
-    document.getElementById('btn-prev').innerText = t.btnPrev;
-    document.getElementById('btn-next').innerText = t.btnNext;
+    _setTxt('tbl-title', t.tblTitle);
+    _setTxt('tbl-sub', t.tblSub);
+    const ts = document.getElementById('tbl-search');
+    if (ts) ts.placeholder = t.tblSearch;
+    _setTxt('th-factory', t.thFactory);
+    _setTxt('th-dept', t.thDept);
+    _setTxt('th-auditor', t.thAuditor);
+    _setTxt('th-quarter', t.thQuarter);
+    _setTxt('th-planned', t.thPlanned);
+    _setTxt('th-actual', t.thActual);
+    _setTxt('th-sigs', t.thSigs);
+    _setTxt('th-status', t.thStatus);
+    _setTxt('btn-prev', t.btnPrev);
+    _setTxt('btn-next', t.btnNext);
+}}
 
+function toggleLanguage() {{
+    currentLang = currentLang === 'ar' ? 'en' : 'ar';
+    applyLangToUI();
     initFilters();
     updateKPIsAndInsights();
     updateCharts();
@@ -1324,22 +1428,26 @@ function toggleTheme() {{
     if (currentTheme === 'dark') {{
         currentTheme = 'light';
         html.classList.remove('dark'); html.classList.add('light');
-        document.body.classList.remove('bg-slate-950', 'text-slate-100');
-        document.body.classList.add('bg-slate-100', 'text-slate-900');
-        document.getElementById('theme-icon').className = 'fa-solid fa-sun text-amber-500';
-        document.getElementById('theme-label').innerText = t.themeLight;
+        document.body.classList.remove('bg-[#0B1120]', 'text-[#E2E8F0]');
+        document.body.classList.add('bg-[#F3F5F8]', 'text-[#1E293B]');
+        const ti = document.getElementById('theme-icon'); if (ti) ti.className = 'fa-solid fa-sun text-amber-500';
+        _setTxt('theme-label', t.themeLight);
     }} else {{
         currentTheme = 'dark';
         html.classList.remove('light'); html.classList.add('dark');
-        document.body.classList.remove('bg-slate-100', 'text-slate-900');
-        document.body.classList.add('bg-slate-950', 'text-slate-100');
-        document.getElementById('theme-icon').className = 'fa-solid fa-moon text-amber-400';
-        document.getElementById('theme-label').innerText = t.themeDark;
+        document.body.classList.remove('bg-[#F3F5F8]', 'text-[#1E293B]');
+        document.body.classList.add('bg-[#0B1120]', 'text-[#E2E8F0]');
+        const ti = document.getElementById('theme-icon'); if (ti) ti.className = 'fa-solid fa-moon text-amber-400';
+        _setTxt('theme-label', t.themeDark);
     }}
+    Object.values(charts).forEach(ch => {{ if (ch) ch.destroy(); }});
+    initCharts();
+    updateCharts();
 }}
 
 window.onload = function() {{
     initSimulatorDefaults();
+    applyLangToUI();
     initFilters();
     initCharts();
     applyFilters();
@@ -1348,5 +1456,20 @@ window.onload = function() {{
 </script>
 </body>
 </html>'''
+
+    fonts_tag = f"<style>{vendor_bundle['fonts_css']}</style>" if vendor_bundle.get("fonts_css") else ""
+    fa_tag = f"<style>{vendor_bundle['fontawesome_css']}</style>" if vendor_bundle.get("fontawesome_css") else ""
+    tw_tag = f"<script>{vendor_bundle['tailwindcss_js'].replace('</script>', '<\\/script>')}</script>" if vendor_bundle.get("tailwindcss_js") else ""
+    chart_tag = f"<script>{vendor_bundle['chart_js'].replace('</script>', '<\\/script>')}</script>" if vendor_bundle.get("chart_js") else ""
+
+    html_code = (
+        html_code
+        .replace("__OFFLINE_FONTS_TAG__", fonts_tag)
+        .replace("__OFFLINE_FA_TAG__", fa_tag)
+        .replace("__OFFLINE_TW_TAG__", tw_tag)
+        .replace("__OFFLINE_CHART_TAG__", chart_tag)
+        .replace("__ORG_SUB_AR__", sub_ar_js)
+        .replace("__ORG_SUB_EN__", sub_en_js)
+    )
 
     st.iframe(html_code, height=2350, alt="لوحة المؤشرات التنفيذية التفاعلية")

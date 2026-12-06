@@ -3,9 +3,17 @@ import html
 from datetime import datetime, date
 import pandas as pd
 import streamlit as st
-from database import clear_db_cache, log_system_event
-from auth import get_current_user, has_permission, get_user_scope, ROLE_LABELS_AR
+from database import clear_db_cache, get_active_factories, log_system_event
+from auth import get_current_user, has_permission, get_user_scope, matches_user_scope, ROLE_LABELS_AR
+from i18n import fmt_tr, t, t_fmt
 from logger_setup import sys_logger
+from ui_components import (
+    render_enterprise_divider,
+    render_enterprise_html_table,
+    render_enterprise_section_heading,
+    render_kpi_strip,
+    render_page_header,
+)
 from utils import (
     QUARTERS_LIST,
     make_plan_key,
@@ -56,7 +64,7 @@ def _load_plan_master_references(conn, factory: str) -> tuple[set[str], set[str]
     fac_rows = conn.execute(
         "SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL AND TRIM(factory) != ''"
     ).fetchall()
-    valid_factories = {clean_text(r["factory"]) for r in fac_rows if clean_text(r["factory"])}
+    valid_factories = set(get_active_factories(conn)) | {clean_text(r["factory"]) for r in fac_rows if clean_text(r["factory"])}
 
     dept_rows = conn.execute(
         "SELECT DISTINCT department FROM departments_master WHERE TRIM(COALESCE(factory, '')) = ? AND TRIM(COALESCE(department, '')) != ''",
@@ -129,54 +137,67 @@ def _find_duplicate_schedule_conflict(
 
 
 def render_tab_plan(conn):
-    if not (has_permission("view_dashboard") or has_permission("edit_plan") or has_permission("approve_plan")):
-        st.error("⛔ غير مصرح لك بالوصول إلى شاشة خطة المراجعات.")
+    if not (has_permission("view_plan") or has_permission("view_dashboard") or has_permission("edit_plan") or has_permission("approve_plan")):
+        st.error(t("⛔ غير مصرح لك بالوصول إلى شاشة خطة المراجعات."))
         return
 
     curr_user = get_current_user() or {}
     u_name = curr_user.get("username", "unknown")
     u_fname = curr_user.get("full_name", "غير معروف")
     u_role = str(curr_user.get("role", "auditee")).lower().strip()
+    u_role_lbl = curr_user.get("role_label") or ROLE_LABELS_AR.get(u_role, u_role)
 
     user_scope = get_user_scope()
     is_restricted = bool(user_scope.get("is_restricted"))
+    is_dept_restricted = bool(user_scope.get("is_dept_restricted"))
     scope_factory = clean_text(user_scope.get("factory") or "")
     scope_dept = clean_text(user_scope.get("department") or "")
 
-    can_edit_plan = has_permission("edit_plan") and (not is_restricted)
-    can_approve_plan = has_permission("approve_plan") and (not is_restricted)
+    can_edit_plan = has_permission("edit_plan") and (not is_dept_restricted)
+    can_approve_plan = has_permission("approve_plan") and (not is_dept_restricted)
 
     today_dt = datetime.now().date()
     curr_year = today_dt.year
     curr_q_idx = get_current_quarter_index(today_dt.month)
     curr_q_name = QUARTERS_LIST[curr_q_idx]
 
-    safe_curr_q = html.escape(str(curr_q_name), quote=True)
-    safe_today_ar = html.escape(str(format_date_ar(today_dt)), quote=True)
+    render_page_header(
+        t("قائمة توزيع المراجعين الداخليين على الجهات المراجع عليها"),
+        t_fmt(
+            f"الفترة النشطة حالياً: {curr_q_name} — {curr_year} (تاريخ اليوم: {format_date_ar(today_dt)}) • القوائم السابقة متاحة للاطلاع والطباعة فقط",
+            f"Active Period: Q{curr_q_idx + 1} {curr_year} (Today: {format_date_ar(today_dt)}) • Past plans are view/print only",
+        ),
+        badge_text="ISO 19011 Audit Program",
+    )
 
-    st.markdown(f"""<div style="background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; border-right: 4px solid #10B981; border-radius: 12px; padding: 14px 20px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-<div>
-<div style="font-size: 18px; font-weight: 800; color: #FFFFFF;">📋 قائمة توزيع المراجعين الداخليين على الجهات المراجع عليها</div>
-<div style="font-size: 13px; color: #94A3B8; margin-top: 2px;">الفترة النشطة حالياً: <strong style="color:#34D399;">{safe_curr_q} — {curr_year}</strong> (تاريخ اليوم: {safe_today_ar}) • القوائم السابقة متاحة للاطلاع والطباعة فقط</div>
-</div>
-<div style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4); color: #34D399; padding: 6px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 700;">ISO 19011 Audit Program</div>
-</div>""", unsafe_allow_html=True)
-
-    if is_restricted:
+    if is_dept_restricted:
         st.info(
-            f"🔒 وضع العزل المؤسسي: بصفتك (**{ROLE_LABELS_AR.get(u_role, u_role)}**) تُعرض خطط مصنع "
-            f"**{scope_factory or 'المخصص'}** وإدارة **{scope_dept or 'غير محددة'}** فقط دون صلاحية التعديل أو الحذف."
+            t_fmt(
+                f"🔒 وضع العزل المؤسسي: بصفتك (**{u_role_lbl}**) تُعرض خطط مصنع **{scope_factory or 'المخصص'}** وإدارة **{scope_dept or 'غير محددة'}** فقط دون صلاحية التعديل أو الحذف.",
+                f"🔒 Institutional Isolation: As (**{t(u_role_lbl)}**), showing plans only for plant **{t(scope_factory or 'المخصص')}** and department **{scope_dept or t('غير محددة')}** (read-only).",
+            )
         )
     elif not can_edit_plan:
-        st.info(f"👁️ وضع العرض فقط: صلاحيتك الحالية (**{ROLE_LABELS_AR.get(u_role, u_role)}**) تتيح لك استعراض خطة التوزيع والانطلاق لتنفيذ المراجعة دون تعديل أو اعتماد الجدول.")
+        st.info(
+            t_fmt(
+                f"👁️ وضع العرض فقط: صلاحيتك الحالية (**{u_role_lbl}**) تتيح لك استعراض خطة التوزيع والانطلاق لتنفيذ المراجعة دون تعديل أو اعتماد الجدول.",
+                f"👁️ View-Only Mode: Your role (**{t(u_role_lbl)}**) allows reviewing the plan and launching execution without editing or locking.",
+            )
+        )
 
     factories_df = pd.read_sql_query(
         "SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL AND TRIM(factory) != ''",
         conn,
     )
-    factories = [clean_text(f) for f in factories_df["factory"].tolist() if clean_text(f)] if not factories_df.empty else ["فيرست ورق", "باك لاين"]
-    if is_restricted and scope_factory and scope_factory != "الكل":
-        factories = [scope_factory]
+    fac_pool = sorted(
+        set(get_active_factories(conn))
+        | {clean_text(f) for f in factories_df["factory"].tolist() if clean_text(f)}
+    )
+    factories = fac_pool if fac_pool else ["فيرست ورق"]
+    if is_restricted and user_scope.get("factories"):
+        allowed_f = [clean_text(f) for f in user_scope["factories"] if clean_text(f)]
+        filtered_f = [f for f in factories if f in allowed_f]
+        factories = filtered_f if filtered_f else allowed_f
 
     db_years_rows = conn.execute("SELECT DISTINCT plan_year FROM audit_plans_master WHERE plan_year IS NOT NULL AND plan_year < ?", (curr_year,)).fetchall()
     archive_years = [int(r["plan_year"]) for r in db_years_rows]
@@ -184,12 +205,12 @@ def render_tab_plan(conn):
     default_year_idx = years_opts.index(curr_year)
 
     with st.container(border=True):
-        st.markdown('<div style="font-size: 15px; font-weight: 800; color: #F8FAFC; margin-bottom: 10px;">🎯 تحديد المصنع والفترة الزمنية للقائمة</div>', unsafe_allow_html=True)
+        render_enterprise_section_heading(t("تحديد المصنع والفترة الزمنية للقائمة"))
         sel_c1, sel_c2, sel_c3 = st.columns([1.2, 1, 1.3])
         with sel_c1:
-            sel_plan_factory = st.selectbox("المصنع / الموقع:", factories, key="plan_sel_factory")
+            sel_plan_factory = st.selectbox(t("المصنع / الموقع:"), factories, format_func=fmt_tr(), key="plan_sel_factory")
         with sel_c2:
-            sel_plan_year = st.selectbox("السنة المالية:", years_opts, index=default_year_idx, key="plan_sel_year")
+            sel_plan_year = st.selectbox(t("السنة المالية:"), years_opts, index=default_year_idx, key="plan_sel_year")
         with sel_c3:
             if sel_plan_year == curr_year:
                 allowed_quarters = QUARTERS_LIST[:curr_q_idx + 1]
@@ -197,7 +218,7 @@ def render_tab_plan(conn):
             else:
                 allowed_quarters = QUARTERS_LIST
                 q_default_idx = 0
-            sel_plan_quarter = st.selectbox("الربع السنوي:", allowed_quarters, index=q_default_idx, key="plan_sel_quarter")
+            sel_plan_quarter = st.selectbox(t("الربع السنوي:"), allowed_quarters, index=q_default_idx, key="plan_sel_quarter")
 
     q_start_dt, q_end_dt = get_quarter_date_bounds(sel_plan_year, sel_plan_quarter)
     period_is_past = is_period_in_past(sel_plan_year, sel_plan_quarter, today_dt)
@@ -209,36 +230,43 @@ def render_tab_plan(conn):
         params=(current_plan_key,)
     )
 
-    if is_restricted:
-        if not scope_dept:
-            sched_df = sched_df.iloc[0:0].copy()
-        else:
-            dept_mask = sched_df["department"].fillna("").apply(clean_text) == scope_dept
-            if scope_factory and scope_factory != "الكل":
-                dept_mask = dept_mask & (sched_df["factory"].fillna("").apply(clean_text) == scope_factory)
-            sched_df = sched_df[dept_mask].copy()
+    if is_restricted and not sched_df.empty:
+        row_mask = sched_df.apply(
+            lambda r: matches_user_scope(r.get("factory"), r.get("department"), scope=user_scope),
+            axis=1,
+        )
+        sched_df = sched_df[row_mask].copy()
 
     safe_sel_factory = html.escape(str(sel_plan_factory), quote=True)
     safe_sel_quarter = html.escape(str(sel_plan_quarter), quote=True)
 
     if plan_meta_row is None and sched_df.empty:
         if period_is_past:
-            st.info(f"ℹ️ لا توجد قائمة توزيع مسجلة في الأرشيف لـ **{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**. (هذه الفترة منتهية ولا يمكن إنشاء قائمة جديدة لها).")
+            st.info(t_fmt(
+                f"ℹ️ لا توجد قائمة توزيع مسجلة في الأرشيف لـ **{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**. (هذه الفترة منتهية ولا يمكن إنشاء قائمة جديدة لها).",
+                f"ℹ️ No distribution plan archived for **{t(sel_plan_factory)} — {sel_plan_quarter} {sel_plan_year}** (past period).",
+            ))
             return
 
         if not can_edit_plan:
-            st.warning(f"⚠️ لا توجد مراجعات مجدولة لإدارتك في الربع الحالي (**{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**) حتى الآن.")
+            st.warning(t_fmt(
+                f"⚠️ لا توجد مراجعات مجدولة لإدارتك في الربع الحالي (**{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**) حتى الآن.",
+                f"⚠️ No scheduled audits for your department in the current quarter (**{t(sel_plan_factory)} — {sel_plan_quarter} {sel_plan_year}**) yet.",
+            ))
             return
 
         valid_factories, _, _, _ = _load_plan_master_references(conn, sel_plan_factory)
 
         with st.container(border=True):
-            st.info(f"ℹ️ لم يتم إنشاء قائمة توزيع المراجعين للربع الحالي (**{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**) بعد.")
+            st.info(t_fmt(
+                f"ℹ️ لم يتم إنشاء قائمة توزيع المراجعين للربع الحالي (**{sel_plan_factory} — {sel_plan_quarter} {sel_plan_year}**) بعد.",
+                f"ℹ️ No auditor distribution list has been created for the current quarter (**{t(sel_plan_factory)} — {sel_plan_quarter} {sel_plan_year}**) yet.",
+            ))
             new_c1, new_c2 = st.columns(2)
             with new_c1:
-                if st.button("➕ فتح قائمة توزيع جديدة للربع الحالي", type="primary", width="stretch"):
-                    if not has_permission("edit_plan") or is_restricted:
-                        st.error("⛔ غير مصرح لك بإنشاء خطة مراجعة.")
+                if st.button(t("➕ فتح قائمة توزيع جديدة للربع الحالي"), type="primary", width="stretch"):
+                    if not has_permission("edit_plan") or is_dept_restricted:
+                        st.error(t("⛔ غير مصرح لك بإنشاء خطة مراجعة."))
                         st.stop()
                     if valid_factories and clean_text(sel_plan_factory) not in valid_factories:
                         st.error(f"❌ المصنع المختار ({sel_plan_factory}) غير مسجل في البيانات المرجعية.")
@@ -263,9 +291,9 @@ def render_tab_plan(conn):
             with new_c2:
                 existing_plans = conn.execute("SELECT plan_key FROM audit_plans_master ORDER BY created_at DESC").fetchall()
                 if existing_plans:
-                    if st.button("📋 فتح القائمة مع استنساخ هيكل الإدارات من آخر ربع", width="stretch"):
-                        if not has_permission("edit_plan") or is_restricted:
-                            st.error("⛔ غير مصرح لك باستنساخ خطة مراجعة.")
+                    if st.button(t("📋 فتح القائمة مع استنساخ هيكل الإدارات من آخر ربع"), width="stretch"):
+                        if not has_permission("edit_plan") or is_dept_restricted:
+                            st.error(t("⛔ غير مصرح لك باستنساخ خطة مراجعة."))
                             st.stop()
                         if valid_factories and clean_text(sel_plan_factory) not in valid_factories:
                             st.error(f"❌ المصنع المختار ({sel_plan_factory}) غير مسجل في البيانات المرجعية.")
@@ -340,53 +368,35 @@ def render_tab_plan(conn):
     rem_items = tot_items - done_items
     pct_items = int(round((done_items / tot_items) * 100)) if tot_items > 0 else 0
 
-    safe_plan_status = html.escape(str(plan_status), quote=True)
-
-    st.markdown(f"""<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;">
-<div style="background: #0F172A; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px;">
-<div style="font-size: 12px; color: #94A3B8; font-weight: 700;">إجمالي المراجعات المجدولة</div>
-<div style="font-size: 24px; font-weight: 900; color: #FFFFFF; margin-top: 4px;">{tot_items}</div>
-<div style="font-size: 11.5px; color: #3B82F6; font-weight: 700; margin-top: 2px;">{safe_sel_quarter} {sel_plan_year}</div>
-</div>
-<div style="background: #0F172A; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px;">
-<div style="font-size: 12px; color: #94A3B8; font-weight: 700;">المراجعات المنفذة (CLOSE)</div>
-<div style="font-size: 24px; font-weight: 900; color: #10B981; margin-top: 4px;">{done_items}</div>
-<div style="font-size: 11.5px; color: #34D399; font-weight: 700; margin-top: 2px;">مغلقة ومعتمدة</div>
-</div>
-<div style="background: #0F172A; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px;">
-<div style="font-size: 12px; color: #94A3B8; font-weight: 700;">المتبقي قيد التنفيذ</div>
-<div style="font-size: 24px; font-weight: 900; color: #F59E0B; margin-top: 4px;">{rem_items}</div>
-<div style="font-size: 11.5px; color: #FBBF24; font-weight: 700; margin-top: 2px;">مخطط / مفتوح</div>
-</div>
-<div style="background: #0F172A; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px;">
-<div style="font-size: 12px; color: #94A3B8; font-weight: 700;">نسبة إنجاز القائمة</div>
-<div style="font-size: 24px; font-weight: 900; color: #FFFFFF; margin-top: 4px;">{pct_items}%</div>
-<div style="font-size: 11.5px; color: #94A3B8; font-weight: 700; margin-top: 2px;">حالة الخطة: {safe_plan_status}</div>
-</div>
-</div>""", unsafe_allow_html=True)
+    render_kpi_strip([
+        {"label": t("إجمالي المراجعات المجدولة"), "value": tot_items, "sub": f"{sel_plan_quarter} {sel_plan_year}", "sub_color": "#183B63"},
+        {"label": t("المراجعات المنفذة (CLOSE)"), "value": done_items, "value_color": "#15803D", "sub": t("مغلقة ومعتمدة"), "sub_color": "#15803D"},
+        {"label": t("المتبقي قيد التنفيذ"), "value": rem_items, "value_color": "#B45309", "sub": t("مخطط / مفتوح"), "sub_color": "#B45309"},
+        {"label": t("نسبة إنجاز القائمة"), "value": f"{pct_items}%", "value_color": "#183B63", "sub": f"{t('حالة الخطة:')} {plan_status}"},
+    ])
 
     if period_is_past:
         st.markdown(f"""<div class="closed-banner">
-⏳ أرشيف ربع منتهي: هذه القائمة تخص <strong>{safe_sel_quarter} {sel_plan_year}</strong> وقد انتهت فترتها الزمنية، لذا هي مفتوحة للاطلاع والطباعة فقط.
+{t_fmt(f"⏳ أرشيف ربع منتهي: هذه القائمة تخص <strong>{safe_sel_quarter} {sel_plan_year}</strong> وقد انتهت فترتها الزمنية، لذا هي مفتوحة للاطلاع والطباعة فقط.", f"⏳ Past Quarter Archive: This list covers <strong>{safe_sel_quarter} {sel_plan_year}</strong> and is view/print only.")}
 </div>""", unsafe_allow_html=True)
     elif plan_status == "APPROVED":
         safe_edit_note = html.escape(str(plan_meta_row["last_edit_note"] or ""), quote=True)
         safe_approved_at = html.escape(str(plan_meta_row["approved_at"] or "-"), quote=True)
-        edit_note_txt = f" | آخر سبب تعديل: {safe_edit_note}" if safe_edit_note else ""
+        edit_note_txt = f" | {t_fmt('آخر سبب تعديل', 'Last Unlock Reason')}: {safe_edit_note}" if safe_edit_note else ""
         st.markdown(f"""<div class="approved-plan-banner">
-🔒 حالة القائمة: <strong>معتمدة ومغلقة ضد التعديل العشوائي (APPROVED)</strong> — تاريخ الاعتماد: {safe_approved_at}{edit_note_txt}
+{t_fmt(f"🔒 حالة القائمة: <strong>معتمدة ومغلقة ضد التعديل العشوائي (APPROVED)</strong> — تاريخ الاعتماد: {safe_approved_at}{edit_note_txt}", f"🔒 Plan Status: <strong>Approved & Locked (APPROVED)</strong> — Approved At: {safe_approved_at}{edit_note_txt}")}
 </div>""", unsafe_allow_html=True)
 
         if can_approve_plan:
-            with st.expander("⚠️ هل أخطأت في بيانات وتحتاج لتعديل هذه القائمة المعتمدة؟ (فك القفل للتعديل)"):
-                st.warning("تنبيه: فك القفل سيتيح لك تعديل أسماء المراجعين أو التواريخ المخططة أو حذف صفوف غير منفذة مضافة بالخطأ في هذه القائمة.")
-                unlock_reason = st.text_input("اكتب سبب التعديل (إلزامي للتوثيق):", placeholder="مثال: تصحيح اسم القائم بالمراجعة لإدارة المشتريات")
-                if st.button("🔓 تأكيد فك القفل وإتاحة التعديل", type="primary"):
-                    if not has_permission("approve_plan") or is_restricted:
-                        st.error("⛔ غير مصرح لك بفك قفل الخطة المعتمدة.")
+            with st.expander(t("⚠️ هل أخطأت في بيانات وتحتاج لتعديل هذه القائمة المعتمدة؟ (فك القفل للتعديل)")):
+                st.warning(t("تنبيه: فك القفل سيتيح لك تعديل أسماء المراجعين أو التواريخ المخططة أو حذف صفوف غير منفذة مضافة بالخطأ في هذه القائمة."))
+                unlock_reason = st.text_input(t("اكتب سبب التعديل (إلزامي للتوثيق):"), placeholder=t("مثال: تصحيح اسم القائم بالمراجعة لإدارة المشتريات"))
+                if st.button(t("🔓 تأكيد فك القفل وإتاحة التعديل"), type="primary"):
+                    if not has_permission("approve_plan") or is_dept_restricted:
+                        st.error(t("⛔ غير مصرح لك بفك قفل الخطة المعتمدة."))
                         st.stop()
                     if not unlock_reason.strip():
-                        st.error("❌ يرجى كتابة سبب التعديل أولاً لتوثيق التغيير.")
+                        st.error(t("❌ يرجى كتابة سبب التعديل أولاً لتوثيق التغيير."))
                     else:
                         conn.execute("""
                             UPDATE audit_plans_master
@@ -402,37 +412,39 @@ def render_tab_plan(conn):
                             details=f"فك قفل خطة معتمدة — السبب: {unlock_reason.strip()}"
                         )
                         sys_logger.warning(f"UNLOCK_PLAN: plan={current_plan_key} reason={unlock_reason.strip()} by={u_name}")
-                        st.success("🔓 تم فتح القائمة للتعديل. يمكنك الآن تصحيح البيانات وحفظها ثم إعادة الاعتماد.")
+                        st.success(t("🔓 تم فتح القائمة للتعديل. يمكنك الآن تصحيح البيانات وحفظها ثم إعادة الاعتماد."))
                         st.rerun()
     elif can_edit_plan:
         safe_d_min = html.escape(str(format_date_ar(max(today_dt, q_start_dt))), quote=True)
         safe_d_max = html.escape(str(format_date_ar(q_end_dt)), quote=True)
         st.markdown(f"""<div class="draft-banner">
-📝 حالة القائمة: <strong>مسودة قابلة للتعديل والإضافة والحذف (OPEN)</strong> — التواريخ المسموحة داخل هذا الربع: من <strong>{safe_d_min}</strong> إلى <strong>{safe_d_max}</strong>.
+{t_fmt(f"📝 حالة القائمة: <strong>مسودة قابلة للتعديل والإضافة والحذف (OPEN)</strong> — التواريخ المسموحة داخل هذا الربع: من <strong>{safe_d_min}</strong> إلى <strong>{safe_d_max}</strong>.", f"📝 Plan Status: <strong>Editable Draft (OPEN)</strong> — Allowed dates: <strong>{safe_d_min}</strong> to <strong>{safe_d_max}</strong>.")}
 </div>""", unsafe_allow_html=True)
 
     if not period_is_past:
         with st.container(border=True):
-            st.markdown('<div style="font-size: 15px; font-weight: 800; color: #F8FAFC; margin-bottom: 10px;">🚀 الانطلاق السريع لتنفيذ مراجعة من هذه القائمة</div>', unsafe_allow_html=True)
+            render_enterprise_section_heading(t("الانطلاق السريع لتنفيذ مراجعة من هذه القائمة"))
             if not sched_df.empty:
-                l_c1, l_c2 = st.columns([2.6, 1.4])
+                l_c1, l_c2 = st.columns([2.6, 1.4], vertical_alignment="bottom")
                 sched_options = {
-                    f"[{r['id']}] {r['department']} — المراجع: {r['auditor_name']} | رقم المراجعة: {r['audit_number']} | المخطط: {format_date_ar(r['planned_date']) or 'غير محدد'} ({'✅ منفذة ومغلقة' if r['actual_date'] else '⏳ مخطط'})": dict(r)
+                    f"[{r['id']}] {r['department']} — {t_fmt('المراجع', 'Auditor')}: {r['auditor_name']} | {t_fmt('رقم المراجعة', 'Audit #')}: {r['audit_number']} | {t_fmt('المخطط', 'Planned')}: {format_date_ar(r['planned_date']) or t('غير محدد')} ({t_fmt('✅ منفذة ومغلقة', '✅ Completed (CLOSE)') if r['actual_date'] else t('⏳ مخطط')})": dict(r)
                     for _, r in sched_df.iterrows()
                 }
                 with l_c1:
-                    selected_plan_label = st.selectbox("اختر الجهة المراجع عليها:", list(sched_options.keys()), key="launch_select")
+                    selected_plan_label = st.selectbox(t("اختر الجهة المراجع عليها:"), list(sched_options.keys()), key="launch_select")
                 with l_c2:
-                    st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
-                    if st.button("▶️ فتح في شاشة التنفيذ", type="primary", width="stretch"):
+                    if st.button(t("فتح في شاشة التنفيذ"), icon=":material/play_arrow:", type="primary", width="stretch"):
                         chosen_item = sched_options[selected_plan_label]
-                        if is_restricted and clean_text(chosen_item.get("department")) != scope_dept:
-                            st.error("⛔ غير مصرح لك بفتح مراجعة خارج نطاق إدارتك.")
+                        if is_restricted and not matches_user_scope(chosen_item.get("factory"), chosen_item.get("department"), scope=user_scope):
+                            st.error(t("⛔ غير مصرح لك بفتح مراجعة خارج نطاق إدارتك."))
                             st.stop()
                         st.session_state["active_schedule_item"] = chosen_item
-                        st.success(f"✅ تم تحميل بيانات مراجعة (**{chosen_item['department']}**). انتقل إلى تبويب **(✍️ التنفيذ والتوقيع والـ CAPA)**.")
+                        st.success(t_fmt(
+                            f"✅ تم تحميل بيانات مراجعة (**{chosen_item['department']}**). انتقل إلى تبويب **(التنفيذ والتوقيع والـ CAPA)**.",
+                            f"✅ Loaded audit (**{chosen_item['department']}**). Switch to the **Execution, Signatures & CAPA** tab.",
+                        ))
             else:
-                st.info("القائمة فارغة حالياً. أضف الإدارات المستهدفة في هذا الربع من القسم أدناه.")
+                st.info(t("القائمة فارغة حالياً. أضف الإدارات المستهدفة في هذا الربع من القسم أدناه."))
 
     if not sched_df.empty and has_permission("view_qualifications"):
         st.caption("🪪 ملفات تأهيل المراجعين (البطاقة الشخصية والشهادات) محفوظة داخل النظام ومتاحة مباشرة من تبويب **(🪪 تأهيل المراجعين والشهادات)**.")
@@ -453,64 +465,195 @@ def render_tab_plan(conn):
     valid_factories, valid_depts, auditors_all_df, auditor_lookup = _load_plan_master_references(conn, sel_plan_factory)
 
     with st.container(border=True):
-        st.markdown(f'<div style="font-size: 16px; font-weight: 800; color: #FFFFFF; margin-bottom: 10px;">📋 جدول توزيع المراجعين — {safe_sel_factory} ({safe_sel_quarter} {sel_plan_year})</div>', unsafe_allow_html=True)
+        render_enterprise_section_heading(f"{t('جدول توزيع المراجعين')} — {t(sel_plan_factory)} ({sel_plan_quarter} {sel_plan_year})")
         if not sched_df.empty:
             edit_sched_df = sched_df.copy()
-            edit_sched_df["حالة_التنفيذ"] = edit_sched_df["actual_date"].apply(
-                lambda x: "✅ منفذ (CLOSE)" if str(x or "").strip() != "" else "⏳ مخطط"
-            )
-
             aud_list_opts = auditors_all_df["full_name"].tolist() if not auditors_all_df.empty else []
             dept_edit_opts = sorted(valid_depts) if valid_depts else []
 
-            display_cols = [
-                "id", "department", "auditor_name", "auditor_dept",
-                "audit_number", "planned_day", "planned_date", "actual_day", "actual_date", "حالة_التنفيذ"
-            ]
-            if can_edit_plan and not is_plan_locked:
-                edit_sched_df["حذف"] = False
-                display_cols.append("حذف")
+            draft_key = f"plan_draft_rows_{current_plan_key}"
+            del_key = f"plan_del_ids_{current_plan_key}"
+            sig_key = f"plan_draft_sig_{current_plan_key}"
+            sel_row_key = f"plan_sel_row_{current_plan_key}"
 
-            dynamic_table_height = min(460, max(160, (len(edit_sched_df) + 1) * 38 + 30))
-
-            col_cfg = {
-                "id": st.column_config.NumberColumn("م", disabled=True, width="small"),
-                "department": (
-                    st.column_config.SelectboxColumn("الجهة المراجع عليها", options=dept_edit_opts, width="medium")
-                    if dept_edit_opts
-                    else st.column_config.TextColumn("الجهة المراجع عليها", width="medium")
-                ),
-                "auditor_name": (
-                    st.column_config.SelectboxColumn("القائم بالمراجعة", options=aud_list_opts, width="medium")
-                    if aud_list_opts
-                    else st.column_config.TextColumn("القائم بالمراجعة", width="medium")
-                ),
-                "auditor_dept": st.column_config.TextColumn("الإدارة التابع لها", disabled=True, width="medium"),
-                "audit_number": st.column_config.TextColumn("رقم المراجعة", width="small"),
-                "planned_day": st.column_config.TextColumn("اليوم المخطط", disabled=True, width="small"),
-                "planned_date": st.column_config.TextColumn("التاريخ المخطط (YYYY-MM-DD)", width="medium"),
-                "actual_day": st.column_config.TextColumn("اليوم الفعلي", disabled=True, width="small"),
-                "actual_date": st.column_config.TextColumn("التاريخ الفعلي", disabled=True, width="small"),
-                "حالة_التنفيذ": st.column_config.TextColumn("حالة التنفيذ", disabled=True, width="small"),
-            }
-            if "حذف" in display_cols:
-                col_cfg["حذف"] = st.column_config.CheckboxColumn("حذف؟", default=False, width="small")
-
-            updated_sched = st.data_editor(
-                edit_sched_df[display_cols],
-                width="stretch",
-                hide_index=True,
-                height=dynamic_table_height,
-                disabled=is_plan_locked,
-                column_config=col_cfg,
+            raw_sig = tuple(
+                (int(r["id"]), str(r.get("department") or ""), str(r.get("auditor_name") or ""),
+                 str(r.get("audit_number") or ""), str(r.get("planned_date") or ""))
+                for _, r in edit_sched_df.iterrows()
             )
+            if st.session_state.get(sig_key) != raw_sig or draft_key not in st.session_state:
+                st.session_state[sig_key] = raw_sig
+                st.session_state[draft_key] = {
+                    int(r["id"]): {
+                        "department": str(r.get("department") or ""),
+                        "auditor_name": str(r.get("auditor_name") or ""),
+                        "auditor_dept": str(r.get("auditor_dept") or ""),
+                        "audit_number": str(r.get("audit_number") or ""),
+                        "planned_day": str(r.get("planned_day") or ""),
+                        "planned_date": str(r.get("planned_date") or ""),
+                    }
+                    for _, r in edit_sched_df.iterrows()
+                }
+                st.session_state[del_key] = []
+
+            draft_map: dict = st.session_state.get(draft_key, {})
+            marked_del_ids: list[int] = list(st.session_state.get(del_key, []))
+
+            for r_pos in range(len(edit_sched_df)):
+                rid = int(edit_sched_df.iloc[r_pos]["id"])
+                if rid in draft_map:
+                    for fld in ("department", "auditor_name", "auditor_dept", "audit_number", "planned_day", "planned_date"):
+                        edit_sched_df.iat[r_pos, edit_sched_df.columns.get_loc(fld)] = draft_map[rid][fld]
+
+            def _compute_plan_status(row_s) -> str:
+                rid_val = int(row_s["id"])
+                if rid_val in marked_del_ids:
+                    return "🗑️ محدد للحذف"
+                if str(row_s.get("actual_date") or "").strip() != "":
+                    return "✅ تم التنفيذ والإغلاق"
+                pd_str = str(row_s.get("planned_date") or "").strip()
+                if pd_str:
+                    p_dt = _parse_plan_date_strict(pd_str)
+                    if p_dt not in (None, "INVALID") and p_dt < today_dt:
+                        return "⚠️ متأخر عن الموعد"
+                return "🗓 مجدول"
+
+            edit_sched_df["حالة_التنفيذ"] = edit_sched_df.apply(_compute_plan_status, axis=1)
+            edit_sched_df["حذف"] = edit_sched_df["id"].apply(lambda rid_v: int(rid_v) in marked_del_ids)
+
+            plan_cols = [
+                {"key": "id", "label": t("م"), "kind": "index", "align": "center"},
+                {"key": "department", "label": t("الجهة المراجع عليها"), "kind": "strong", "min_width": "175px"},
+                {"key": "auditor_name", "label": t("القائم بالمراجعة"), "kind": "text", "min_width": "140px"},
+                {"key": "auditor_dept", "label": t("الإدارة التابع لها"), "kind": "text", "min_width": "135px"},
+                {"key": "audit_number", "label": t("رقم المراجعة"), "kind": "code", "align": "center"},
+                {"key": "planned_day", "label": t("اليوم المخطط"), "kind": "text", "align": "center"},
+                {"key": "planned_date", "label": t("التاريخ المخطط"), "kind": "code", "align": "center"},
+                {"key": "actual_day", "label": t("اليوم الفعلي"), "kind": "text", "align": "center"},
+                {"key": "actual_date", "label": t("التاريخ الفعلي"), "kind": "code", "align": "center"},
+                {"key": "حالة_التنفيذ", "label": t("حالة التنفيذ"), "kind": "status", "align": "center", "translate": True},
+            ]
+            render_enterprise_html_table(
+                edit_sched_df,
+                plan_cols,
+                row_danger_fn=lambda rr: int(rr["id"]) in marked_del_ids or "متأخر" in str(rr.get("حالة_التنفيذ", "")),
+                aria_label=t("جدول توزيع المراجعين"),
+            )
+            updated_sched = edit_sched_df.copy()
+
+            if not is_plan_locked and can_edit_plan:
+                row_ids = [int(r["id"]) for _, r in edit_sched_df.iterrows()]
+                if st.session_state.get(sel_row_key) not in row_ids:
+                    st.session_state[sel_row_key] = row_ids[0]
+
+                row_labels_by_id = {
+                    int(r["id"]): f"#{int(r['id'])} — {str(r['department'] or '')} ({str(r['audit_number'] or '—')})"
+                    for _, r in edit_sched_df.iterrows()
+                }
+
+                with st.expander(t("✏️ لوحة تعديل وحذف بنود خطة المراجعة (تعديل سريع ومتكامل)"), expanded=True):
+                    sel_rid = st.selectbox(
+                        t("اختر صف المراجعة للتعديل:"),
+                        options=row_ids,
+                        format_func=lambda rid_v, _lbls=row_labels_by_id: _lbls.get(rid_v, str(rid_v)),
+                        key=sel_row_key,
+                    )
+                    cur_entry = draft_map.get(sel_rid, {})
+                    orig_match = sched_df[sched_df["id"] == sel_rid]
+                    is_closed_sel = (
+                        not orig_match.empty
+                        and str(orig_match.iloc[0].get("actual_date") or "").strip() != ""
+                    )
+                    if is_closed_sel:
+                        st.info(t("🔒 هذا الصف مُنفّذ ومُغلق فعلياً؛ لا يُسمح بتعديله أو حذفه."))
+
+                    k_dept = f"pl_ed_dept_{current_plan_key}_{sel_rid}"
+                    k_aud = f"pl_ed_aud_{current_plan_key}_{sel_rid}"
+                    k_num = f"pl_ed_num_{current_plan_key}_{sel_rid}"
+                    k_pdt = f"pl_ed_pdt_{current_plan_key}_{sel_rid}"
+
+                    dept_opts_row = list(dept_edit_opts)
+                    if cur_entry.get("department") and cur_entry["department"] not in dept_opts_row:
+                        dept_opts_row.insert(0, cur_entry["department"])
+                    aud_opts_row = list(aud_list_opts)
+                    if cur_entry.get("auditor_name") and cur_entry["auditor_name"] not in aud_opts_row:
+                        aud_opts_row.insert(0, cur_entry["auditor_name"])
+
+                    if st.session_state.get(k_dept) not in (dept_opts_row or [cur_entry.get("department", "")]):
+                        st.session_state[k_dept] = cur_entry.get("department", "")
+                    if st.session_state.get(k_aud) not in (aud_opts_row or [cur_entry.get("auditor_name", "")]):
+                        st.session_state[k_aud] = cur_entry.get("auditor_name", "")
+                    if k_num not in st.session_state:
+                        st.session_state[k_num] = cur_entry.get("audit_number", "")
+                    if k_pdt not in st.session_state:
+                        st.session_state[k_pdt] = cur_entry.get("planned_date", "")
+
+                    def _sync_plan_row_edit(rid_val: int, kd: str, ka: str, kn: str, kp: str):
+                        d_val = str(st.session_state.get(kd, "") or "")
+                        a_val = str(st.session_state.get(ka, "") or "")
+                        n_val = str(st.session_state.get(kn, "") or "")
+                        p_val = str(st.session_state.get(kp, "") or "").strip()
+                        a_dept = auditor_lookup.get(clean_text(a_val), (a_val, cur_entry.get("auditor_dept", "")))[1] if auditor_lookup else cur_entry.get("auditor_dept", "")
+                        parsed_d = _parse_plan_date_strict(p_val) if p_val else None
+                        p_day = get_arabic_day_name(parsed_d) if (parsed_d and parsed_d != "INVALID") else ""
+                        st.session_state[draft_key][rid_val] = {
+                            "department": d_val,
+                            "auditor_name": a_val,
+                            "auditor_dept": a_dept,
+                            "audit_number": n_val,
+                            "planned_day": p_day,
+                            "planned_date": p_val,
+                        }
+
+                    pe_c1, pe_c2, pe_c3, pe_c4 = st.columns([1.3, 1.3, 0.8, 1.0])
+                    sync_kw = {"rid_val": sel_rid, "kd": k_dept, "ka": k_aud, "kn": k_num, "kp": k_pdt}
+                    with pe_c1:
+                        if dept_opts_row:
+                            st.selectbox(
+                                t("الجهة المراجع عليها:"),
+                                options=dept_opts_row,
+                                key=k_dept,
+                                disabled=is_closed_sel,
+                                on_change=_sync_plan_row_edit,
+                                kwargs=sync_kw,
+                            )
+                        else:
+                            st.text_input(t("الجهة المراجع عليها:"), key=k_dept, disabled=is_closed_sel, on_change=_sync_plan_row_edit, kwargs=sync_kw)
+                    with pe_c2:
+                        if aud_opts_row:
+                            st.selectbox(
+                                t("القائم بالمراجعة:"),
+                                options=aud_opts_row,
+                                key=k_aud,
+                                disabled=is_closed_sel,
+                                on_change=_sync_plan_row_edit,
+                                kwargs=sync_kw,
+                            )
+                        else:
+                            st.text_input(t("القائم بالمراجعة:"), key=k_aud, disabled=is_closed_sel, on_change=_sync_plan_row_edit, kwargs=sync_kw)
+                    with pe_c3:
+                        st.text_input(t("رقم المراجعة:"), key=k_num, disabled=is_closed_sel, on_change=_sync_plan_row_edit, kwargs=sync_kw)
+                    with pe_c4:
+                        st.text_input(t("التاريخ المخطط (YYYY-MM-DD):"), key=k_pdt, disabled=is_closed_sel, on_change=_sync_plan_row_edit, kwargs=sync_kw)
+
+                    deletable_ids = [
+                        int(r["id"]) for _, r in sched_df.iterrows()
+                        if str(r.get("actual_date") or "").strip() == ""
+                    ]
+                    if deletable_ids:
+                        st.multiselect(
+                            t("تحديد صفوف للحذف (يُنفّذ عند الضغط على حفظ التعديلات):"),
+                            options=deletable_ids,
+                            format_func=lambda rid_v, _lbls=row_labels_by_id: _lbls.get(rid_v, str(rid_v)),
+                            key=del_key,
+                        )
 
             if not is_plan_locked and can_edit_plan:
                 st.markdown('<div style="height: 8px;"></div>', unsafe_allow_html=True)
                 b_c1, b_c2 = st.columns(2)
                 with b_c1:
-                    if st.button("💾 حفظ التعديلات وحذف الصفوف المحددة", width="stretch"):
-                        if not has_permission("edit_plan") or is_restricted:
+                    if st.button(t("💾 حفظ التعديلات وحذف الصفوف المحددة"), width="stretch"):
+                        if not has_permission("edit_plan") or is_dept_restricted:
                             st.error("⛔ غير مصرح لك بتعديل خطة المراجعة.")
                             st.stop()
                         if valid_factories and clean_text(sel_plan_factory) not in valid_factories:
@@ -531,6 +674,9 @@ def render_tab_plan(conn):
                             is_marked_delete = bool(r.get("حذف", False))
 
                             if is_marked_delete:
+                                if not has_permission("delete_plan"):
+                                    validation_errs.append(f"⛔ غير مصرح لك بحذف صفوف من خطة المراجعة ({orig.get('department', '')}).")
+                                    continue
                                 if is_closed_row:
                                     validation_errs.append(f"❌ لا يمكن حذف مراجعة ({orig.get('department', '')}) لأنها منفذة ومغلقة بالفعل!")
                                     continue
@@ -679,6 +825,9 @@ def render_tab_plan(conn):
                                             )
                                 conn.commit()
                                 clear_db_cache()
+                                st.session_state.pop(draft_key, None)
+                                st.session_state.pop(del_key, None)
+                                st.session_state.pop(sig_key, None)
 
                                 for del_id, del_orig in deleted_items:
                                     log_system_event(
@@ -723,16 +872,16 @@ def render_tab_plan(conn):
 
                 with b_c2:
                     if can_approve_plan:
-                        if st.button("✅ اعتماد القائمة وقفلها ضد التعديل (APPROVED)", type="primary", width="stretch"):
-                            if not has_permission("approve_plan") or is_restricted:
-                                st.error("⛔ غير مصرح لك باعتماد الخطة.")
+                        if st.button(t("✅ اعتماد القائمة وقفلها ضد التعديل (APPROVED)"), type="primary", width="stretch"):
+                            if not has_permission("approve_plan") or is_dept_restricted:
+                                st.error(t("⛔ غير مصرح لك باعتماد الخطة."))
                                 st.stop()
                             latest_rows = conn.execute(
                                 "SELECT * FROM audit_schedule WHERE plan_key = ? ORDER BY id ASC",
                                 (current_plan_key,),
                             ).fetchall()
                             if not latest_rows:
-                                st.error("❌ لا يمكن اعتماد قائمة فارغة. أضف إدارة واحدة على الأقل أولاً.")
+                                st.error(t("❌ لا يمكن اعتماد قائمة فارغة. أضف إدارة واحدة على الأقل أولاً."))
                                 st.stop()
 
                             approve_errs = []
@@ -758,6 +907,9 @@ def render_tab_plan(conn):
                                 """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), current_plan_key))
                                 conn.commit()
                                 clear_db_cache()
+                                st.session_state.pop(draft_key, None)
+                                st.session_state.pop(del_key, None)
+                                st.session_state.pop(sig_key, None)
                                 log_system_event(
                                     conn, u_name, u_fname, u_role,
                                     action="APPROVE_PLAN",
@@ -771,7 +923,7 @@ def render_tab_plan(conn):
                         st.info("ℹ️ اعتماد الخطة النهائي متاح لمدير الجودة فقط.")
 
     if not is_plan_locked and can_edit_plan:
-        with st.expander("➕ إضافة إدارة جديدة إلى قائمة الربع الحالي", expanded=sched_df.empty):
+        with st.expander(t("إضافة إدارة جديدة إلى قائمة الربع الحالي"), icon=":material/add_circle:", expanded=sched_df.empty):
             depts_fac_df = pd.read_sql_query(
                 "SELECT DISTINCT department FROM departments_master WHERE TRIM(COALESCE(factory, '')) = ? AND TRIM(COALESCE(department, '')) != ''",
                 conn,
@@ -790,32 +942,37 @@ def render_tab_plan(conn):
             min_picker_dt = max(today_dt, q_start_dt)
             default_picker_dt = min_picker_dt if min_picker_dt <= q_end_dt else q_end_dt
 
-            ac1, ac2, ac3, ac4 = st.columns(4)
+            render_enterprise_section_heading(t("بيانات الجهة والمراجع ورقم المراجعة"))
+            ac1, ac2 = st.columns(2)
             with ac1:
                 dept_choices = remaining_depts if remaining_depts else all_dept_opts
-                new_dept = st.selectbox("الجهة المراجع عليها:", dept_choices, key="add_q_dept") if dept_choices else st.text_input("الجهة المراجع عليها:", key="add_q_dept_txt")
+                new_dept = st.selectbox(t("الجهة المراجع عليها:"), dept_choices, key="add_q_dept") if dept_choices else st.text_input(t("الجهة المراجع عليها:"), key="add_q_dept_txt")
             with ac2:
                 aud_opts = auditors_all_df["full_name"].tolist() if not auditors_all_df.empty else []
-                new_aud = st.selectbox("القائم بالمراجعة:", aud_opts, key="add_q_aud") if aud_opts else st.text_input("القائم بالمراجعة:", key="add_q_aud_txt")
+                new_aud = st.selectbox(t("القائم بالمراجعة:"), aud_opts, key="add_q_aud") if aud_opts else st.text_input(t("القائم بالمراجعة:"), key="add_q_aud_txt")
+
+            ac3, ac4 = st.columns(2)
             with ac3:
                 default_aud_dept = ""
                 new_aud_c = clean_text(new_aud)
                 if new_aud_c in auditor_lookup:
                     default_aud_dept = auditor_lookup[new_aud_c][1]
                 new_aud_dept = st.text_input(
-                    "الإدارة التابع لها المراجع (تلقائي):",
+                    t("الإدارة التابع لها المراجع (تلقائي):"),
                     value=default_aud_dept,
                     disabled=True if auditor_lookup else False,
                     key=f"add_q_aud_dept_{new_aud}"
                 )
             with ac4:
                 q_num_def = sel_plan_quarter.split("Q")[1][0] if "Q" in sel_plan_quarter else "1"
-                new_aud_num = st.text_input("رقم المراجعة:", value=f"{q_num_def}/{sel_plan_year}", key="add_q_num")
+                new_aud_num = st.text_input(t("رقم المراجعة:"), value=f"{q_num_def}/{sel_plan_year}", key="add_q_num")
 
-            ac5, ac6 = st.columns([1.5, 2.5])
+            render_enterprise_divider()
+            render_enterprise_section_heading(t("الجدولة الزمنية والتحقق"))
+            ac5, ac6 = st.columns([1.3, 2.2], vertical_alignment="center")
             with ac5:
                 new_plan_date = st.date_input(
-                    "التاريخ المخطط للتنفيذ (داخل الربع الحالي):",
+                    t("التاريخ المخطط للتنفيذ (داخل الربع الحالي):"),
                     value=default_picker_dt,
                     min_value=min_picker_dt,
                     max_value=q_end_dt,
@@ -824,13 +981,19 @@ def render_tab_plan(conn):
             with ac6:
                 new_dept_c = clean_text(new_dept)
                 if new_dept_c and new_aud_dept and new_dept_c == clean_text(new_aud_dept):
-                    st.warning(f"⚠️ تنبيه: المراجع ({new_aud}) ينتمي لنفس الإدارة المراجع عليها ({new_dept_c})!")
+                    st.warning(t_fmt(
+                        f"⚠️ تنبيه: المراجع ({new_aud}) ينتمي لنفس الإدارة المراجع عليها ({new_dept_c})!",
+                        f"⚠️ Notice: Auditor ({new_aud}) belongs to the auditee department ({new_dept_c})!",
+                    ))
                 if new_dept_c in existing_depts_in_plan:
-                    st.error(f"❌ تنبيه: إدارة ({new_dept_c}) مضافة بالفعل في قائمة {sel_plan_quarter}!")
+                    st.error(t_fmt(
+                        f"❌ تنبيه: إدارة ({new_dept_c}) مضافة بالفعل في قائمة {sel_plan_quarter}!",
+                        f"❌ Notice: Department ({new_dept_c}) is already in {sel_plan_quarter}!",
+                    ))
 
-            if st.button("➕ إدراج الإدارة في قائمة الربع الحالي", type="primary"):
-                if not has_permission("edit_plan") or is_restricted:
-                    st.error("⛔ غير مصرح لك بإضافة صفوف للخطة.")
+            if st.button(t("إدراج الإدارة في قائمة الربع الحالي"), icon=":material/add:", type="primary"):
+                if not has_permission("edit_plan") or is_dept_restricted:
+                    st.error(t("⛔ غير مصرح لك بإضافة صفوف للخطة."))
                     st.stop()
 
                 new_dept_c = clean_text(new_dept)

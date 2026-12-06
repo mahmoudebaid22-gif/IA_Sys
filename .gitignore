@@ -3,10 +3,12 @@ WPy64-313180/
 venv/
 .venv/
 
-# Installers & binaries
+# Installers, compiled launcher & build output
 *.exe
 *.msi
 *.msix
+dist/
+app_launcher.cfg
 
 # Python cache
 __pycache__/
@@ -14,7 +16,9 @@ __pycache__/
 *$py.class
 pyc_backup/
 
-# Logs & backups
+# Logs, backups & SQLite WAL temp files
 logs/
 backups/
 *.log
+*.db-wal
+*.db-shm

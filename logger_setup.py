@@ -3,11 +3,8 @@ import logging
 from logging.handlers import RotatingFileHandler
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_DIR = (
-    _SCRIPT_DIR
-    if os.path.exists(os.path.join(_SCRIPT_DIR, "factory_audit.db"))
-    else (r"E:\AuditSystem" if os.path.exists(r"E:\AuditSystem") else _SCRIPT_DIR)
-)
+_ENV_BASE = str(os.environ.get("AUDIT_APP_DIR") or "").strip()
+BASE_DIR = _ENV_BASE if (_ENV_BASE and os.path.isdir(_ENV_BASE)) else _SCRIPT_DIR
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 LOG_FILE_PATH = os.path.join(LOGS_DIR, "system.log")
 

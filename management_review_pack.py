@@ -2,15 +2,39 @@ import html
 import io
 from datetime import datetime
 import pandas as pd
-from utils import format_date_ar
+from utils import QUARTERS_LIST, clean_text, format_date_ar
 
 
-def build_management_review_data(conn, factory_filter: str = "ALL", year_filter: int | None = None) -> dict:
+def _date_to_quarter(date_str: str) -> str:
+    """استخراج اسم الربع السنوي القياسي من صيغة التاريخ YYYY-MM-DD."""
+    s = str(date_str or "").strip()
+    if len(s) >= 7 and s[5:7].isdigit():
+        m = int(s[5:7])
+        if 1 <= m <= 12:
+            return QUARTERS_LIST[(m - 1) // 3]
+    return ""
+
+
+def build_management_review_data(
+    conn,
+    factory_filter: str = "ALL",
+    year_filter: int | None = None,
+    dept_filter: str = "ALL",
+    quarter_filter: str = "ALL",
+) -> dict:
     """تجميع وتحليل كافة بيانات المراجعات والـ CAPA وفرص التحسين لاجتماع مراجعة الإدارة Clause 9.3."""
     sched_df = pd.read_sql_query("SELECT * FROM audit_schedule", conn)
     arch_df = pd.read_sql_query("SELECT * FROM audit_archive", conn)
     hdrs_df = pd.read_sql_query("SELECT * FROM audit_headers", conn)
     capa_df = pd.read_sql_query("SELECT * FROM capa_actions", conn)
+
+    uk_to_q = {}
+    if not sched_df.empty and "unique_key" in sched_df.columns:
+        for _, sr in sched_df.iterrows():
+            uk_v = str(sr.get("unique_key") or "").strip()
+            q_v = str(sr.get("plan_quarter") or "").strip()
+            if uk_v and q_v:
+                uk_to_q[uk_v] = q_v
 
     if year_filter:
         yr_str = str(int(year_filter))
@@ -26,15 +50,47 @@ def build_management_review_data(conn, factory_filter: str = "ALL", year_filter:
             capa_df = capa_df[upd_col.str.startswith(yr_str) | uk_col.str.contains(yr_str, regex=False)]
 
     if factory_filter and factory_filter != "ALL":
-        fac_norm = str(factory_filter).strip()
+        fac_norm = clean_text(factory_filter)
         if not sched_df.empty and "factory" in sched_df.columns:
-            sched_df = sched_df[sched_df["factory"].fillna("").astype(str).str.strip() == fac_norm]
+            sched_df = sched_df[sched_df["factory"].fillna("").apply(clean_text) == fac_norm]
         if not arch_df.empty and "factory_name" in arch_df.columns:
-            arch_df = arch_df[arch_df["factory_name"].fillna("").astype(str).str.strip() == fac_norm]
+            arch_df = arch_df[arch_df["factory_name"].fillna("").apply(clean_text) == fac_norm]
         if not hdrs_df.empty and "factory" in hdrs_df.columns:
-            hdrs_df = hdrs_df[hdrs_df["factory"].fillna("").astype(str).str.strip() == fac_norm]
+            hdrs_df = hdrs_df[hdrs_df["factory"].fillna("").apply(clean_text) == fac_norm]
         if not capa_df.empty and "factory" in capa_df.columns:
-            capa_df = capa_df[capa_df["factory"].fillna("").astype(str).str.strip() == fac_norm]
+            capa_df = capa_df[capa_df["factory"].fillna("").apply(clean_text) == fac_norm]
+
+    if dept_filter and dept_filter != "ALL":
+        dept_norm = clean_text(dept_filter)
+        for df_ref_name, df_obj in (("sched", sched_df), ("arch", arch_df), ("hdrs", hdrs_df), ("capa", capa_df)):
+            if not df_obj.empty and "department" in df_obj.columns:
+                mask_d = df_obj["department"].fillna("").apply(clean_text) == dept_norm
+                if df_ref_name == "sched":
+                    sched_df = df_obj[mask_d]
+                elif df_ref_name == "arch":
+                    arch_df = df_obj[mask_d]
+                elif df_ref_name == "hdrs":
+                    hdrs_df = df_obj[mask_d]
+                else:
+                    capa_df = df_obj[mask_d]
+
+    if quarter_filter and quarter_filter != "ALL":
+        q_norm = clean_text(quarter_filter)
+        if not sched_df.empty and "plan_quarter" in sched_df.columns:
+            sched_df = sched_df[sched_df["plan_quarter"].fillna("").apply(clean_text) == q_norm]
+
+        def _match_q(df_obj, date_col: str):
+            if df_obj.empty:
+                return df_obj
+            def _row_ok(r):
+                uk_v = str(r.get("unique_key") or "").strip()
+                q_val = uk_to_q.get(uk_v) or _date_to_quarter(r.get(date_col, ""))
+                return clean_text(q_val) == q_norm
+            return df_obj[df_obj.apply(_row_ok, axis=1)]
+
+        arch_df = _match_q(arch_df, "audit_date")
+        hdrs_df = _match_q(hdrs_df, "audit_date")
+        capa_df = _match_q(capa_df, "updated_at")
 
     # بناء مجموعة المراجعات المغلقة فعلياً من audit_headers (workflow_status == 'CLOSE')
     closed_uks = set()
@@ -120,7 +176,9 @@ def build_management_review_data(conn, factory_filter: str = "ALL", year_filter:
 
     return {
         "factory_label": "جميع المصانع (Consolidated)" if factory_filter == "ALL" else factory_filter,
-        "year_label": str(year_filter or datetime.now().year),
+        "dept_label": "كافة الإدارات" if (not dept_filter or dept_filter == "ALL") else dept_filter,
+        "quarter_label": "كافة الأرباع" if (not quarter_filter or quarter_filter == "ALL") else quarter_filter,
+        "year_label": "كافة السنوات" if not year_filter else str(year_filter),
         "generated_at": format_date_ar(datetime.now().date()),
         "plan_summary_df": plan_summary_df,
         "pareto_df": pareto_df,
@@ -139,9 +197,15 @@ def build_management_review_data(conn, factory_filter: str = "ALL", year_filter:
     }
 
 
-def generate_mrm_excel_bytes(conn, factory_filter: str = "ALL", year_filter: int | None = None) -> bytes:
+def generate_mrm_excel_bytes(
+    conn,
+    factory_filter: str = "ALL",
+    year_filter: int | None = None,
+    dept_filter: str = "ALL",
+    quarter_filter: str = "ALL",
+) -> bytes:
     """توليد ملف Excel متعدد الأوراق لحزمة مراجعة الإدارة العليا ISO 9001 Clause 9.3."""
-    pack = build_management_review_data(conn, factory_filter, year_filter)
+    pack = build_management_review_data(conn, factory_filter, year_filter, dept_filter, quarter_filter)
     output = io.BytesIO()
 
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -162,9 +226,15 @@ def generate_mrm_excel_bytes(conn, factory_filter: str = "ALL", year_filter: int
     return output.getvalue()
 
 
-def generate_mrm_html_report(conn, factory_filter: str = "ALL", year_filter: int | None = None) -> str:
+def generate_mrm_html_report(
+    conn,
+    factory_filter: str = "ALL",
+    year_filter: int | None = None,
+    dept_filter: str = "ALL",
+    quarter_filter: str = "ALL",
+) -> str:
     """توليد تقرير HTML تنفيذي A4 جاهز للطباعة أو الحفظ كـ PDF لاجتماع مراجعة الإدارة."""
-    pack = build_management_review_data(conn, factory_filter, year_filter)
+    pack = build_management_review_data(conn, factory_filter, year_filter, dept_filter, quarter_filter)
     k = pack["kpis"]
     exec_pct = round((k["total_closed"] / k["total_planned"]) * 100, 1) if k["total_planned"] > 0 else 0.0
 
@@ -173,6 +243,8 @@ def generate_mrm_html_report(conn, factory_filter: str = "ALL", year_filter: int
     ofi_tbl = pack["ofi_df"].to_html(index=False, border=0, escape=True, classes="mrm-table") if not pack["ofi_df"].empty else "<p>لا توجد فرص تحسين مسجلة.</p>"
 
     safe_fac = html.escape(str(pack["factory_label"]), quote=True)
+    safe_dept = html.escape(str(pack.get("dept_label", "كافة الإدارات")), quote=True)
+    safe_qtr = html.escape(str(pack.get("quarter_label", "كافة الأرباع")), quote=True)
     safe_yr = html.escape(str(pack["year_label"]), quote=True)
     safe_gen = html.escape(str(pack["generated_at"]), quote=True)
 
@@ -203,7 +275,7 @@ def generate_mrm_html_report(conn, factory_filter: str = "ALL", year_filter: int
     <div>
         <div style="font-size: 12px; color: #059669; font-weight: bold;">ISO 9001:2015 — CLAUSE 9.3 MANAGEMENT REVIEW INPUT</div>
         <h1 style="margin: 4px 0; font-size: 21px;">تقرير مدخلات مراجعة الإدارة العليا — نتائج المراجعات الداخلية</h1>
-        <div style="font-size: 13px; color: #475569;">النطاق: <strong>{safe_fac}</strong> | السنة: <strong>{safe_yr}</strong> | تاريخ الإصدار: {safe_gen}</div>
+        <div style="font-size: 13px; color: #475569;">المصنع: <strong>{safe_fac}</strong> | الإدارة: <strong>{safe_dept}</strong> | السنة: <strong>{safe_yr}</strong> | الربع: <strong>{safe_qtr}</strong> | تاريخ الإصدار: {safe_gen}</div>
     </div>
 </div>
 

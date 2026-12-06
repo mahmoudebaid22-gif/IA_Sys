@@ -1,0 +1,25 @@
+[theme]
+base = "light"
+primaryColor = "#183B63"
+backgroundColor = "#F3F5F8"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1E293B"
+borderColor = "#DCE2EA"
+dataframeHeaderBackgroundColor = "#183B63"
+dataframeHeaderTextColor = "#FFFFFF"
+dataframeBorderColor = "#DCE2EA"
+baseRadius = "8px"
+buttonRadius = "7px"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[server]
+address = "0.0.0.0"
+port = 8501
+headless = true
+enableCORS = false
+enableXsrfProtection = true
+maxUploadSize = 50
+
+[browser]
+gatherUsageStats = false

@@ -142,11 +142,15 @@ def send_html_email(conn, recipients: list[str], subject: str, html_body: str) -
 
 
 def _wrap_qms_email_template(title: str, badge: str, content_html: str) -> str:
+    from database import get_org_profile
+    prof = get_org_profile()
+    org_lbl = prof.get("org_name_ar") or "منصة إدارة المراجعات الداخلية والجودة"
+    std_lbl = prof.get("org_standard_label") or "ISO 9001 / 19011"
     return f"""
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; background-color: #f1f5f9; padding: 24px; color: #0f172a;">
         <div style="max-width: 660px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #cbd5e1; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
             <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 20px 24px; border-bottom: 4px solid #10b981;">
-                <div style="font-size: 11px; color: #34d399; font-weight: bold; letter-spacing: 0.6px;">ENTERPRISE QMS PORTAL • ISO 9001 / 19011</div>
+                <div style="font-size: 11px; color: #34d399; font-weight: bold; letter-spacing: 0.6px;">ENTERPRISE QMS PORTAL • {_esc(std_lbl)}</div>
                 <h2 style="margin: 6px 0 0 0; color: #ffffff; font-size: 19px;">{_esc(title)}</h2>
                 <span style="display: inline-block; margin-top: 8px; background: rgba(16,185,129,0.2); color: #6ee7b7; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: bold;">{_esc(badge)}</span>
             </div>
@@ -154,7 +158,7 @@ def _wrap_qms_email_template(title: str, badge: str, content_html: str) -> str:
                 {content_html}
             </div>
             <div style="background: #f8fafc; padding: 14px 24px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; text-align: center;">
-                هذا إشعار آلي صادر من نظام إدارة المراجعات الداخلية والجودة (Pack Line & First). يرجى الدخول للنظام لاتخاذ الإجراء اللازم.
+                هذا إشعار آلي صادر من نظام إدارة المراجعات الداخلية والجودة ({_esc(org_lbl)}). يرجى الدخول للنظام لاتخاذ الإجراء اللازم.
             </div>
         </div>
     </div>

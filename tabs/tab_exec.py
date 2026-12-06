@@ -7,14 +7,27 @@ import streamlit as st
 from database import (
     BASE_DIR,
     clear_db_cache,
-    sync_capa_from_checklist,
     compress_and_save_evidence,
+    get_active_factories,
     log_system_event,
+    sync_capa_from_checklist,
 )
-from auth import get_current_user, has_permission, get_user_scope, ROLE_LABELS_AR
+from auth import get_current_user, has_permission, get_user_scope, matches_user_scope, ROLE_LABELS_AR
 from email_notifier import notify_f02_approved, notify_audit_closed_with_capa, _get_smtp_config
+from i18n import fmt_tr, get_theme, t, t_fmt
 from logger_setup import sys_logger
 from tabs.tab_qualifications import find_auditor_row_by_name, render_single_auditor_dossier
+from ui_components import (
+    get_scoped_light_enterprise_css,
+    render_checklist_html_table,
+    render_enterprise_divider,
+    render_enterprise_html_table,
+    render_enterprise_info_pill,
+    render_enterprise_notice,
+    render_enterprise_section_header,
+    render_enterprise_section_heading,
+    render_kpi_strip,
+)
 from utils import (
     QUARTERS_LIST,
     make_plan_key,
@@ -32,6 +45,18 @@ from utils import (
 def get_current_quarter_name(month: int) -> str:
     idx = (month - 1) // 3
     return QUARTERS_LIST[idx]
+
+
+def _clear_chk_edit_state(uk: str) -> None:
+    """Clear temporary Section 03 quick-edit overrides and widget keys for an audit."""
+    st.session_state.pop(f"chk_edits_{uk}", None)
+    prefixes = (
+        f"chk_ed_notes_{uk}_",
+        f"chk_ed_ver_{uk}_",
+        f"chk_ed_act_{uk}_",
+    )
+    for k in [key for key in list(st.session_state.keys()) if isinstance(key, str) and key.startswith(prefixes)]:
+        st.session_state.pop(k, None)
 
 
 REQUIRED_SIGNATURES_MAP = {
@@ -71,37 +96,39 @@ def find_signer_id_by_name(target_name: str, signer_map: dict):
 
 
 def _is_role_eligible_for_slot(user_obj: dict, role_key: str, selected_factory: str, selected_dept: str) -> tuple[bool, str]:
-    """التحقق من أهلية الدور الوظيفي ونطاق المستخدم النشط لتوقيع الموضع المطلوب."""
+    """التحقق من أهلية الصلاحية ونطاق المستخدم النشط لتوقيع الموضع المطلوب."""
     if not user_obj or user_obj.get("id") is None:
         return False, "❌ لا يوجد مستخدم نشط مسجل الدخول."
 
     u_role = str(user_obj.get("role") or "").lower().strip()
-    u_fac = clean_text(user_obj.get("factory") or "")
+    perms = user_obj.get("permissions") if isinstance(user_obj.get("permissions"), dict) else {}
+    sc = user_obj.get("scope") if isinstance(user_obj.get("scope"), dict) else {}
     u_dept = clean_text(user_obj.get("department") or "")
     sel_fac_c = clean_text(selected_factory)
     sel_dept_c = clean_text(selected_dept)
 
     if role_key == "qa_manager":
-        if u_role not in ("admin", "quality_manager"):
-            return False, "⛔ التوقيع بصفة (مدير توكيد الجودة) مقتصر على دوري مدير الجودة أو مدير النظام فقط."
+        allowed_qa = perms.get("sign_qa_manager") if "sign_qa_manager" in perms else (u_role in ("admin", "quality_manager"))
+        if not allowed_qa:
+            return False, "⛔ التوقيع بصفة (مدير توكيد الجودة) يتطلب صلاحية التوقيع كمدير جودة."
         return True, ""
 
     if role_key == "auditor":
-        if u_role not in ("admin", "quality_manager", "auditor"):
-            return False, "⛔ التوقيع بصفة (المراجع الداخلي) غير متاح للجهة المراجع عليها."
+        allowed_aud = perms.get("sign_auditor") if "sign_auditor" in perms else (u_role in ("admin", "quality_manager", "auditor"))
+        if not allowed_aud:
+            return False, "⛔ التوقيع بصفة (المراجع الداخلي) غير متاح لصلاحيات حسابك الحالية."
         return True, ""
 
     if role_key == "auditee":
-        if u_role == "auditee":
-            if u_fac and u_fac != "الكل" and sel_fac_c and u_fac != sel_fac_c:
-                return False, "⛔ حسابك مقيد بمصنع آخر ولا يحق له التوقيع لهذه الجهة."
-            if not u_dept or (sel_dept_c and u_dept != sel_dept_c):
-                return False, "⛔ حسابك مقيد بإدارة أخرى ولا يحق له التوقيع كمراجع عليه لهذه الإدارة."
+        allowed_auditee = perms.get("sign_auditee") if "sign_auditee" in perms else (u_role == "auditee")
+        if allowed_auditee:
+            if sc.get("is_restricted") and not matches_user_scope(sel_fac_c, sel_dept_c, scope=sc):
+                return False, "⛔ حسابك مقيد بمصنع أو إدارة أخرى ولا يحق له التوقيع لهذه الجهة."
             return True, ""
         if u_role in ("admin", "quality_manager", "auditor") and u_dept and sel_dept_c and u_dept == sel_dept_c:
-            if not u_fac or u_fac == "الكل" or not sel_fac_c or u_fac == sel_fac_c:
+            if not sc.get("is_restricted") or matches_user_scope(sel_fac_c, sel_dept_c, scope=sc):
                 return True, ""
-        return False, "⛔ التوقيع بصفة (المراجع عليه) مقتصر على ممثل الإدارة المراجع عليها فقط."
+        return False, "⛔ التوقيع بصفة (المراجع عليه) يتطلب صلاحية المراجع عليه أو مطابقة الإدارة."
 
     return False, f"⛔ موضع توقيع غير معروف: {role_key}"
 
@@ -468,54 +495,59 @@ def save_single_signature(conn, unique_key: str, f_code: str, r_key: str, signer
 
 
 def _section_header(num_badge: str, title: str, subtitle: str = ""):
-    safe_badge = html.escape(str(num_badge or ""), quote=True)
-    safe_title = html.escape(str(title or ""), quote=True)
-    safe_sub = html.escape(str(subtitle or ""), quote=True)
-    sub_html = f'<span style="font-size: 12.5px; color: #94A3B8; margin-right: 10px;">{safe_sub}</span>' if subtitle else ""
-    st.markdown(f"""<div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-<span style="background: linear-gradient(135deg, #059669 0%, #10B981 100%); color: #FFFFFF; font-weight: 900; font-size: 13px; padding: 3px 10px; border-radius: 7px;">{safe_badge}</span>
-<span style="font-size: 16px; font-weight: 800; color: #FFFFFF;">{safe_title}</span>
-{sub_html}
-</div>""", unsafe_allow_html=True)
+    render_enterprise_section_header(num_badge, t(title), subtitle=subtitle)
 
 
 def _render_capa_management_section(conn, unique_key: str, selected_factory: str, selected_dept: str):
     """القسم 07: وحدة متابعة الـ CAPA والتحقق من الفعالية والأدلة المصورة المضغوطة."""
-    if not has_permission("manage_capa"):
+    if not (has_permission("view_capa") or has_permission("manage_capa") or has_permission("verify_capa_voe")):
         return
 
-    curr_u = get_current_user() or {}
-    u_role = str(curr_u.get("role", "auditee")).lower().strip()
     user_scope = get_user_scope()
     is_restricted = bool(user_scope.get("is_restricted"))
-    scope_fac = clean_text(user_scope.get("factory") or "")
+    is_dept_restricted = bool(user_scope.get("is_dept_restricted"))
     scope_dept = clean_text(user_scope.get("department") or "")
 
-    can_verify_voe = (u_role in ("admin", "quality_manager", "auditor")) and (not is_restricted)
+    can_verify_voe = has_permission("verify_capa_voe") and (not is_dept_restricted)
 
-    with st.container(border=True):
+    with st.container(border=True, key="ent_card_exec_07"):
         _section_header("07", "متابعة الإجراءات التصحيحية (CAPA) والأدلة الميدانية المصورة", "Root Cause • VoE • Compressed Evidence")
 
-        if is_restricted and not scope_dept:
-            st.warning("⚠️ حسابك مقيد كجهة مراجع عليها بدون إدارة محددة، لذا لا يمكن عرض بنود الـ CAPA.")
+        if is_dept_restricted and not (user_scope.get("departments") or []):
+            st.warning(t("⚠️ حسابك مقيد كجهة مراجع عليها بدون إدارة محددة، لذا لا يمكن عرض بنود الـ CAPA."))
             return
+
+        _capa_tr = fmt_tr()
+
+        def _fmt_capa_scope(opt: str, _tr=_capa_tr) -> str:
+            if opt == "المراجعة الحالية فقط":
+                return _tr(opt)
+            if opt == "كافة المصانع":
+                return _tr(opt)
+            if opt.startswith("حالات إدارتي ("):
+                return opt if _tr("نعم") == "نعم" else f"My Department ({scope_dept})"
+            if opt.startswith("جميع حالات مصنع ("):
+                return opt if _tr("نعم") == "نعم" else f"All Plant Actions ({_tr(selected_factory)})"
+            return _tr(opt)
 
         scope_col1, scope_col2 = st.columns([1.8, 1.2])
         with scope_col1:
-            if is_restricted:
+            if is_dept_restricted:
                 capa_scope_opts = ["المراجعة الحالية فقط", f"حالات إدارتي ({scope_dept})"]
             else:
                 capa_scope_opts = ["المراجعة الحالية فقط", f"جميع حالات مصنع ({selected_factory})", "كافة المصانع"]
             capa_scope = st.radio(
-                "نطاق عرض حالات عدم المطابقة:",
+                t("نطاق عرض حالات عدم المطابقة:"),
                 capa_scope_opts,
+                format_func=_fmt_capa_scope,
                 horizontal=True,
                 key="capa_view_scope",
             )
         with scope_col2:
             status_filter = st.selectbox(
-                "تصفية بحالة الـ CAPA:",
+                t("تصفية بحالة الـ CAPA:"),
                 ["الكل", "مفتوح", "قيد التنفيذ", "مغلق"],
+                format_func=fmt_tr(),
                 key="capa_status_filter",
             )
 
@@ -524,16 +556,9 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
         if capa_scope == "المراجعة الحالية فقط":
             query += " AND unique_key = ?"
             params.append(unique_key)
-        elif not is_restricted and capa_scope.startswith("جميع حالات مصنع"):
+        elif capa_scope.startswith("جميع حالات مصنع"):
             query += " AND TRIM(COALESCE(factory, '')) = ?"
             params.append(clean_text(selected_factory))
-
-        if is_restricted:
-            query += " AND TRIM(COALESCE(department, '')) = ?"
-            params.append(scope_dept)
-            if scope_fac and scope_fac != "الكل":
-                query += " AND TRIM(COALESCE(factory, '')) = ?"
-                params.append(scope_fac)
 
         if status_filter != "الكل":
             query += " AND capa_status = ?"
@@ -541,9 +566,14 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
 
         query += " ORDER BY id DESC"
         capa_rows = conn.execute(query, tuple(params)).fetchall()
+        if is_restricted:
+            capa_rows = [
+                r for r in capa_rows
+                if matches_user_scope(r["factory"], r["department"], scope=user_scope)
+            ]
 
         if not capa_rows:
-            st.info("✅ لا توجد حالات عدم مطابقة (CAPA) مسجلة في النطاق المحدد حالياً.")
+            st.info(t("✅ لا توجد حالات عدم مطابقة (CAPA) مسجلة في النطاق المحدد حالياً."))
             return
 
         total_c = len(capa_rows)
@@ -551,13 +581,12 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
         prog_c = sum(1 for r in capa_rows if r["capa_status"] == "قيد التنفيذ")
         closed_c = sum(1 for r in capa_rows if r["capa_status"] == "مغلق")
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("إجمالي الإجراءات", total_c)
-        m2.metric("🔴 مفتوح", open_c)
-        m3.metric("🟡 قيد التنفيذ", prog_c)
-        m4.metric("🟢 مغلق (Closed)", closed_c)
-
-        st.markdown('<div style="height: 10px;"></div>', unsafe_allow_html=True)
+        render_kpi_strip([
+            {"label": t("إجمالي الإجراءات"), "value": total_c, "sub": t("ضمن النطاق المحدد")},
+            {"label": t("مفتوح"), "value": open_c, "value_color": "#B91C1C", "sub": t("يتطلب خطة تصحيح")},
+            {"label": t("قيد التنفيذ"), "value": prog_c, "value_color": "#B45309", "sub": t("جاري التنفيذ")},
+            {"label": t("مغلق (Closed)"), "value": closed_c, "value_color": "#15803D", "sub": t("معتمد ومغلق")},
+        ])
 
         for r in capa_rows:
             cid = r["id"]
@@ -567,21 +596,22 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
             badge_icon = "🟢" if c_status == "مغلق" else ("🟡" if c_status == "قيد التنفيذ" else "🔴")
             is_closed_capa_for_auditee = (not can_verify_voe) and (c_status == "مغلق")
 
-            exp_title = f"{badge_icon} [{act_num}] — {r['department']} ({r['clause_ref'] or 'بند عام'}) | الحالة: {c_status} | VoE: {v_status}"
+            exp_title = f"{badge_icon} [{act_num}] — {r['department']} ({r['clause_ref'] or t('بند عام')}) | {t('الحالة:')} {t(c_status)} | VoE: {t(v_status)}"
             with st.expander(exp_title, expanded=(capa_scope == "المراجعة الحالية فقط" and c_status != "مغلق")):
-                st.markdown(f"**وصف حالة عدم المطابقة:** {r['nc_description']}")
+                render_enterprise_notice(t("وصف حالة عدم المطابقة"), str(r["nc_description"] or "—"), tone="info")
+                render_enterprise_section_heading(t("تحليل السبب الجذري والإجراء التصحيحي"))
 
                 c1, c2 = st.columns(2)
                 with c1:
                     root_cause_in = st.text_area(
-                        "تحليل السبب الجذري (Root Cause):",
+                        t("تحليل السبب الجذري (Root Cause):"),
                         value=r["root_cause"] or "",
                         height=85,
                         disabled=is_closed_capa_for_auditee,
                         key=f"capa_rc_{cid}",
                     )
                     resp_in = st.text_input(
-                        "المسؤول عن التنفيذ:",
+                        t("المسؤول عن التنفيذ:"),
                         value=r["responsible_person"] or "",
                         disabled=is_closed_capa_for_auditee,
                         key=f"capa_resp_{cid}",
@@ -591,23 +621,24 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                         st_opts.append(c_status)
                     st_idx = st_opts.index(c_status)
                     capa_st_in = st.selectbox(
-                        "حالة الإجراء التصحيحي:",
+                        t("حالة الإجراء التصحيحي:"),
                         st_opts,
                         index=st_idx,
+                        format_func=fmt_tr(),
                         disabled=is_closed_capa_for_auditee,
                         key=f"capa_st_{cid}",
                     )
 
                 with c2:
                     corr_act_in = st.text_area(
-                        "الإجراء التصحيحي / الوقائي المنفذ (Corrective Action):",
+                        t("الإجراء التصحيحي / الوقائي المنفذ (Corrective Action):"),
                         value=r["corrective_action"] or "",
                         height=85,
                         disabled=is_closed_capa_for_auditee,
                         key=f"capa_ca_{cid}",
                     )
                     due_in = st.text_input(
-                        "تاريخ الاستحقاق (Due Date):",
+                        t("تاريخ الاستحقاق (Due Date):"),
                         value=r["due_date"] or "",
                         placeholder="YYYY-MM-DD",
                         disabled=is_closed_capa_for_auditee,
@@ -616,22 +647,25 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                     voe_opts = ["لم يتم التحقق", "فعال", "غير فعال"]
                     voe_idx = voe_opts.index(v_status) if v_status in voe_opts else 0
                     voe_st_in = st.selectbox(
-                        "التحقق من الفعالية (VoE Status — لفريق الجودة):",
+                        t("التحقق من الفعالية (VoE Status — لفريق الجودة):"),
                         voe_opts,
                         index=voe_idx,
+                        format_func=fmt_tr(),
                         disabled=(not can_verify_voe),
                         key=f"capa_voe_{cid}",
                     )
 
+                render_enterprise_divider()
+                render_enterprise_section_heading(t("التحقق من الفعالية والأدلة الميدانية"))
                 voe_notes_in = st.text_input(
-                    "ملاحظات التحقق من الفعالية (VoE Notes):",
+                    t("ملاحظات التحقق من الفعالية (VoE Notes):"),
                     value=r["voe_notes"] or "",
                     disabled=(not can_verify_voe),
                     key=f"capa_voenotes_{cid}",
                 )
 
                 uploaded_imgs = st.file_uploader(
-                    "📎 إرفاق صور الأدلة الميدانية للإغلاق (تُضغط وتُحفظ تلقائياً):",
+                    t("📎 إرفاق صور الأدلة الميدانية للإغلاق (تُضغط وتُحفظ تلقائياً):"),
                     type=["png", "jpg", "jpeg", "webp"],
                     accept_multiple_files=True,
                     disabled=is_closed_capa_for_auditee,
@@ -655,51 +689,54 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
                         missing_img_names.append(os.path.basename(str(rel_p)))
 
                 if valid_img_entries:
-                    st.caption(f"🖼️ الأدلة المرفقة المحفوظة ({len(valid_img_entries)} صورة متاحة على القرص):")
+                    st.caption(t_fmt(
+                        f"🖼️ الأدلة المرفقة المحفوظة ({len(valid_img_entries)} صورة متاحة على القرص):",
+                        f"🖼️ Saved Evidence Photos ({len(valid_img_entries)} available on disk):",
+                    ))
                     img_cols = st.columns(min(4, len(valid_img_entries)))
                     for idx_img, (rel_p, full_img_p) in enumerate(valid_img_entries):
                         with img_cols[idx_img % 4]:
                             st.image(full_img_p, caption=os.path.basename(str(rel_p)), width="stretch")
 
                 if missing_img_names:
-                    st.warning(f"⚠️ تنبيه: تعذّر العثور على ({len(missing_img_names)}) ملف دليل مصور على القرص: {', '.join(missing_img_names)}")
+                    st.warning(t_fmt(
+                        f"⚠️ تنبيه: تعذّر العثور على ({len(missing_img_names)}) ملف دليل مصور على القرص: {', '.join(missing_img_names)}",
+                        f"⚠️ Warning: Could not find ({len(missing_img_names)}) evidence image(s) on disk: {', '.join(missing_img_names)}",
+                    ))
 
                 if not is_closed_capa_for_auditee:
-                    if st.button(f"💾 حفظ تحديثات الإجراء ({act_num})", key=f"save_capa_btn_{cid}", type="primary"):
+                    if st.button(t_fmt(f"💾 حفظ تحديثات الإجراء ({act_num})", f"💾 Save Action Updates ({act_num})"), key=f"save_capa_btn_{cid}", type="primary"):
                         if not has_permission("manage_capa"):
-                            st.error("⛔ غير مصرح لك بتحديث إجراءات CAPA.")
+                            st.error(t("⛔ غير مصرح لك بتحديث إجراءات CAPA."))
                             st.stop()
 
                         db_row = conn.execute("SELECT * FROM capa_actions WHERE id = ?", (cid,)).fetchone()
                         if not db_row:
-                            st.error("❌ لم يتم العثور على سجل CAPA المطلوب.")
+                            st.error(t("❌ لم يتم العثور على سجل CAPA المطلوب."))
                             st.stop()
 
-                        if is_restricted:
-                            if clean_text(db_row["department"]) != scope_dept or (
-                                scope_fac and scope_fac != "الكل" and clean_text(db_row["factory"]) != scope_fac
-                            ):
-                                st.error("⛔ غير مصرح لك بتعديل إجراء CAPA خارج نطاق إدارتك.")
-                                st.stop()
+                        if is_restricted and not matches_user_scope(db_row["factory"], db_row["department"], scope=user_scope):
+                            st.error(t("⛔ غير مصرح لك بتعديل إجراء CAPA خارج نطاق مصانعك أو إدارتك."))
+                            st.stop()
 
                         if not can_verify_voe:
                             if str(db_row["capa_status"] or "").strip() == "مغلق":
-                                st.error("⛔ لا يمكن تعديل إجراء CAPA بعد إغلاقه نهائياً.")
+                                st.error(t("⛔ لا يمكن تعديل إجراء CAPA بعد إغلاقه نهائياً."))
                                 st.stop()
                             if capa_st_in == "مغلق":
-                                st.error("⛔ إغلاق حالة CAPA نهائياً واعتماد الفعالية (VoE) متاح لفريق الجودة والمراجعين فقط.")
+                                st.error(t("⛔ إغلاق حالة CAPA نهائياً واعتماد الفعالية (VoE) متاح لفريق الجودة والمراجعين فقط."))
                                 st.stop()
 
                         due_ok, due_norm = _parse_due_date_strict(due_in)
                         if not due_ok:
-                            st.error("❌ صيغة تاريخ الاستحقاق غير صحيحة. استخدم الصيغة YYYY-MM-DD.")
+                            st.error(t("❌ صيغة تاريخ الاستحقاق غير صحيحة. استخدم الصيغة YYYY-MM-DD."))
                             st.stop()
 
                         save_voe_st = voe_st_in if can_verify_voe else (db_row["voe_status"] or "لم يتم التحقق")
                         save_voe_notes = voe_notes_in if can_verify_voe else (db_row["voe_notes"] or "")
 
                         if capa_st_in == "مغلق" and save_voe_st != "فعال":
-                            st.warning("⚠️ يُنصح بتعيين حالة التحقق من الفعالية (VoE) إلى (فعال) عند إغلاق الإجراء نهائياً.")
+                            st.warning(t("⚠️ يُنصح بتعيين حالة التحقق من الفعالية (VoE) إلى (فعال) عند إغلاق الإجراء نهائياً."))
 
                         try:
                             base_paths = json.loads(db_row["evidence_paths_json"] or "[]")
@@ -743,22 +780,31 @@ def _render_capa_management_section(conn, unique_key: str, selected_factory: str
 
 
 def render_tab_exec(conn):
-    if not (has_permission("exec_audit") or has_permission("manage_capa")):
-        st.error("⛔ غير مصرح لك بالوصول إلى شاشة التنفيذ والتوقيعات.")
+    if not (
+        has_permission("exec_audit")
+        or has_permission("manage_capa")
+        or has_permission("sign_auditor")
+        or has_permission("sign_auditee")
+        or has_permission("sign_qa_manager")
+        or has_permission("verify_capa_voe")
+    ):
+        st.error(t("⛔ غير مصرح لك بالوصول إلى شاشة التنفيذ والتوقيعات."))
         return
 
     curr_u = get_current_user() or {}
     u_name = curr_u.get("username", "unknown")
     u_fname = curr_u.get("full_name", "غير معروف")
     u_role = str(curr_u.get("role", "auditee")).lower().strip()
+    u_role_lbl = curr_u.get("role_label") or ROLE_LABELS_AR.get(u_role, u_role)
 
     user_scope = get_user_scope()
     is_restricted = bool(user_scope.get("is_restricted"))
+    is_dept_restricted = bool(user_scope.get("is_dept_restricted"))
     scope_factory = clean_text(user_scope.get("factory") or "")
     scope_dept = clean_text(user_scope.get("department") or "")
 
-    # المراجع عليه يملك حق الرد على CAPA والتوقيع كمراجع عليه، لكن لا يعدّل أسئلة الفحص أو يغلق المراجعة
-    is_auditor_or_above = (u_role in ("admin", "quality_manager", "auditor")) and (not is_restricted) and has_permission("exec_audit")
+    # المراجع عليه أو من لا يملك exec_audit لا يعدّل أسئلة الفحص أو يغلق المراجعة
+    is_auditor_or_above = (not is_dept_restricted) and has_permission("exec_audit")
 
     today_dt = datetime.now().date()
     curr_year = today_dt.year
@@ -766,44 +812,65 @@ def render_tab_exec(conn):
 
     active_plan = st.session_state.get("active_schedule_item", None)
     if is_restricted and active_plan:
-        ap_fac = clean_text(active_plan.get("factory") or "")
-        ap_dept = clean_text(active_plan.get("department") or "")
-        fac_mismatch = bool(scope_factory and scope_factory != "الكل" and ap_fac != scope_factory)
-        dept_mismatch = (not scope_dept) or (ap_dept != scope_dept)
-        if fac_mismatch or dept_mismatch:
+        if not matches_user_scope(active_plan.get("factory"), active_plan.get("department"), scope=user_scope):
             active_plan = None
             st.session_state.pop("active_schedule_item", None)
 
-    if is_restricted:
+    if is_dept_restricted:
         st.info(
-            f"🔒 وضع العزل المؤسسي (**{ROLE_LABELS_AR.get(u_role, u_role)}**): النطاق مقيد بمصنع "
-            f"**{scope_factory or 'المخصص'}** وإدارة **{scope_dept or 'غير محددة'}** فقط — "
-            f"يمكنك الاطلاع على بنود الفحص واعتماد توقيع (المراجع عليه) وتحديث ردود الـ CAPA في القسم 07."
+            t_fmt(
+                f"🔒 وضع العزل المؤسسي (**{u_role_lbl}**): النطاق مقيد بمصنع **{scope_factory or 'المخصص'}** وإدارة **{scope_dept or 'غير محددة'}** فقط — يمكنك الاطلاع على بنود الفحص واعتماد توقيع (المراجع عليه) وتحديث ردود الـ CAPA في القسم 07.",
+                f"🔒 Institutional Isolation (**{t(u_role_lbl)}**): Restricted to plant **{t(scope_factory or 'المخصص')}** and department **{scope_dept or t('غير محددة')}** — view checklist, sign as Auditee, and update CAPA in Section 07.",
+            )
         )
     elif not is_auditor_or_above:
-        st.info(f"ℹ️ صلاحيتك الحالية (**{ROLE_LABELS_AR.get(u_role, u_role)}**): يمكنك مراجعة بنود الفحص، اعتماد التوقيع كـ (مراجع عليه)، وتحديث إجراءات الـ CAPA والأدلة الميدانية في القسم 07.")
+        st.info(
+            t_fmt(
+                f"ℹ️ صلاحيتك الحالية (**{u_role_lbl}**): يمكنك مراجعة بنود الفحص، اعتماد التوقيع المتاح لصلاحيتك، وتحديث إجراءات الـ CAPA والأدلة الميدانية في القسم 07.",
+                f"ℹ️ Current Role (**{t(u_role_lbl)}**): You can review checklist items, sign authorized slots, and update CAPA & evidence in Section 07.",
+            )
+        )
 
     # القسم 1: بيانات المراجعة والتحكم في المسودة
-    with st.container(border=True):
-        _section_header("01", "بيانات المراجعة والتحكم في المسودة", "OPEN / CLOSE Workflow")
+    st.html(get_scoped_light_enterprise_css("exec_section_01"))
+    with st.container(border=True, key="exec_section_01"):
+        header_slot = st.container()
 
         factories_df = pd.read_sql_query(
             "SELECT DISTINCT factory FROM departments_master WHERE factory IS NOT NULL AND TRIM(factory) != ''",
             conn,
         )
-        factories = [clean_text(f) for f in factories_df["factory"].tolist() if clean_text(f)] if not factories_df.empty else ["فيرست ورق", "باك لاين"]
+        fac_pool = sorted(
+            set(get_active_factories(conn))
+            | {clean_text(f) for f in factories_df["factory"].tolist() if clean_text(f)}
+        )
+        factories = fac_pool if fac_pool else ["فيرست ورق"]
         if is_restricted:
-            if scope_factory and scope_factory != "الكل":
-                factories = [scope_factory]
-            if not scope_dept:
-                st.warning("⚠️ لم يتم ربط حسابك بإدارة محددة، لذا لا يمكن عرض أي مراجعات.")
+            if user_scope.get("factories"):
+                allowed_f = [clean_text(f) for f in user_scope["factories"] if clean_text(f)]
+                filtered_f = [f for f in factories if f in allowed_f]
+                factories = filtered_f if filtered_f else allowed_f
+            if is_dept_restricted and not (user_scope.get("departments") or []):
+                with header_slot:
+                    render_enterprise_section_header(
+                        "01",
+                        t("بيانات المراجعة والتحكم في المسودة"),
+                        status_label=t("نطاق غير محدد"),
+                        status_tone="neutral",
+                    )
+                render_enterprise_notice(
+                    t("تنبيه النطاق المؤسسي"),
+                    t("لم يتم ربط حسابك بإدارة محددة، لذا لا يمكن عرض أي مراجعات."),
+                    tone="amber",
+                )
                 return
 
         default_fac_idx = factories.index(clean_text(active_plan["factory"])) if (active_plan and clean_text(active_plan.get("factory")) in factories) else 0
 
-        col1, col2, col3, col4, col5 = st.columns([1.0, 1.25, 1.35, 0.85, 0.9])
-        with col1:
-            selected_factory = st.selectbox("المصنع:", factories, index=default_fac_idx, key="exec_factory")
+        render_enterprise_section_heading(t("نطاق اختيار المراجعة وتعريفها"))
+        row1_c1, row1_c2, row1_c3 = st.columns(3)
+        with row1_c1:
+            selected_factory = st.selectbox(t("المصنع:"), factories, index=default_fac_idx, format_func=fmt_tr(), key="exec_factory")
 
         plans_for_fac = conn.execute(
             "SELECT plan_key, plan_year, plan_quarter, plan_status FROM audit_plans_master WHERE TRIM(COALESCE(factory, '')) = ? ORDER BY plan_year DESC, plan_quarter DESC",
@@ -826,8 +893,8 @@ def render_tab_exec(conn):
                 default_cycle_idx = i_c
                 break
 
-        with col2:
-            selected_cycle_lbl = st.selectbox("الدورة الربعية:", cycle_labels, index=default_cycle_idx, key="exec_cycle")
+        with row1_c2:
+            selected_cycle_lbl = st.selectbox(t("الدورة الربعية:"), cycle_labels, index=default_cycle_idx, key="exec_cycle")
         curr_plan_key = cycle_options[selected_cycle_lbl]
 
         plan_meta = conn.execute("SELECT * FROM audit_plans_master WHERE plan_key = ?", (curr_plan_key,)).fetchone()
@@ -837,80 +904,160 @@ def render_tab_exec(conn):
             params=(curr_plan_key,)
         )
 
-        if is_restricted:
-            dept_mask = sched_curr_df["department"].fillna("").apply(clean_text) == scope_dept
-            if scope_factory and scope_factory != "الكل":
-                dept_mask = dept_mask & (sched_curr_df["factory"].fillna("").apply(clean_text) == scope_factory)
-            sched_curr_df = sched_curr_df[dept_mask].copy()
+        if is_restricted and not sched_curr_df.empty:
+            row_mask = sched_curr_df.apply(
+                lambda r: matches_user_scope(r.get("factory"), r.get("department"), scope=user_scope),
+                axis=1,
+            )
+            sched_curr_df = sched_curr_df[row_mask].copy()
 
         if sched_curr_df.empty:
+            with header_slot:
+                render_enterprise_section_header(
+                    "01",
+                    t("بيانات المراجعة والتحكم في المسودة"),
+                    status_label=t("لا توجد مراجعات"),
+                    status_tone="neutral",
+                    code_ref=curr_plan_key,
+                )
             if is_restricted:
-                st.warning(f"⚠️ لا توجد مراجعة مجدولة لإدارتك (**{scope_dept}**) في (**{selected_factory} — {selected_cycle_lbl}**).")
+                render_enterprise_notice(
+                    t("لا توجد مراجعة مجدولة"),
+                    t_fmt(
+                        f"لا توجد مراجعة مجدولة لإدارتك ({scope_dept}) في ({selected_factory} — {selected_cycle_lbl}).",
+                        f"No scheduled audit for your department ({scope_dept}) in ({t(selected_factory)} — {selected_cycle_lbl}).",
+                    ),
+                    tone="amber",
+                )
             else:
-                st.warning(f"⚠️ لا توجد إدارات مدرجة في قائمة توزيع (**{selected_factory} — {selected_cycle_lbl}**). يرجى أولاً إضافة الإدارات في تبويب **(📅 خطة توزيع المراجعين)**.")
+                render_enterprise_notice(
+                    t("قائمة التوزيع فارغة"),
+                    t_fmt(
+                        f"لا توجد إدارات مدرجة في قائمة توزيع ({selected_factory} — {selected_cycle_lbl}). يرجى أولاً إضافة الإدارات في تبويب (خطة توزيع المراجعين).",
+                        f"No departments listed in ({t(selected_factory)} — {selected_cycle_lbl}). Add departments first in the Distribution Plan tab.",
+                    ),
+                    tone="amber",
+                )
             return
-
-        if plan_meta and str(plan_meta["plan_status"] or "OPEN").upper() != "APPROVED" and not is_restricted:
-            st.info(f"ℹ️ ملاحظة: قائمة توزيع **{selected_cycle_lbl}** ما زالت بحالة مسودة (OPEN). يُفضل اعتمادها في التبويب الأول قبل تنفيذ المراجعات.")
 
         depts = sched_curr_df["department"].tolist()
         default_dept_idx = depts.index(active_plan["department"]) if (active_plan and active_plan.get("department") in depts) else 0
 
-        with col3:
-            selected_dept = st.selectbox("الإدارة المراجع عليها:", depts, index=default_dept_idx, key="exec_dept")
+        with row1_c3:
+            selected_dept = st.selectbox(t("الإدارة المراجع عليها:"), depts, index=default_dept_idx, key="exec_dept")
 
         matched_row_df = sched_curr_df[sched_curr_df["department"] == selected_dept]
         sched_context = matched_row_df.iloc[0].to_dict() if not matched_row_df.empty else {}
 
-        with col4:
-            plan_yr_ctx = int(sched_context.get("plan_year") or curr_year)
-            default_audit_num = sched_context.get("audit_number") or f"{((today_dt.month - 1) // 3) + 1}/{plan_yr_ctx}"
-            audit_number = st.text_input("رقم المراجعة:", value=default_audit_num, disabled=True)
-        with col5:
-            audit_type = st.selectbox("نوع المراجعة:", ["مخططة", "غير مخططة", "متابعة"], key="exec_audit_type")
+        plan_yr_ctx = int(sched_context.get("plan_year") or curr_year)
+        default_audit_num = sched_context.get("audit_number") or f"{((today_dt.month - 1) // 3) + 1}/{plan_yr_ctx}"
+
+        row2_c1, row2_c2, row2_c3 = st.columns(3)
+        with row2_c1:
+            audit_type = st.selectbox(t("نوع المراجعة:"), ["مخططة", "غير مخططة", "متابعة"], format_func=fmt_tr(), key="exec_audit_type")
+        with row2_c2:
+            audit_number = st.text_input(t("رقم المراجعة:"), value=default_audit_num, disabled=True)
+        with row2_c3:
+            planned_dt_summary = format_date_ar(sched_context.get("planned_date")) or t("غير محدد")
+            planned_aud_summary = clean_text(sched_context.get("auditor_name")) or t("غير محدد")
+            render_enterprise_info_pill(
+                t("ملخص الخطة والتكليف:"),
+                [
+                    (t("التاريخ المخطط:"), planned_dt_summary, True),
+                    (t("المراجع:"), planned_aud_summary, False),
+                ],
+            )
 
         base_unique_key = f"{selected_factory}_{selected_dept}_{audit_number}".replace(" ", "_").replace("/", "-")
         base_wf_state = check_audit_workflow_state(conn, base_unique_key)
         is_followup_record = (audit_type == "متابعة" and base_wf_state == "CLOSE")
         unique_key = f"{base_unique_key}_FOLLOWUP" if is_followup_record else base_unique_key
 
-        if is_followup_record:
-            st.info(f"🔁 وضع مراجعة المتابعة: تم فتح سجل مستقل (`{unique_key}`) حفاظاً على المراجعة الأصلية المغلقة (`{base_unique_key}`).")
-
         wf_state = check_audit_workflow_state(conn, unique_key)
         is_closed_permanently = (wf_state == "CLOSE")
         lock_audit_fields = is_closed_permanently or (not is_auditor_or_above)
 
-        safe_uk_html = html.escape(str(unique_key), quote=True)
-        if is_closed_permanently:
-            st.markdown(f"""<div class="closed-banner">
-🔒 تنبيه: هذه المراجعة (<code>{safe_uk_html}</code>) مُغلقة نهائياً بحالة (CLOSE) ومعتمدة. لا يمكن تعديل بياناتها أو توقيعاتها إلا بصلاحية مدير النظام (Admin) مع توثيق السبب.
-</div>""", unsafe_allow_html=True)
+        if wf_state == "CLOSE":
+            hdr_status_lbl, hdr_status_tone = t("مغلق ومعتمد"), "danger"
+        elif wf_state == "OPEN":
+            hdr_status_lbl, hdr_status_tone = t("مسودة مفتوحة"), "amber"
+        else:
+            hdr_status_lbl, hdr_status_tone = t("سجل جديد"), "neutral"
 
-            if u_role == "admin":
-                with st.expander("🔓 صلاحية مدير النظام (Admin): إعادة فتح المراجعة المغلقة للتعديل الاستثنائي"):
-                    st.warning("تحذير حوكمة: إعادة فتح مراجعة مغلقة (CLOSE → OPEN) يتطلب سبباً موثقاً وتأكيد الرمز السري لمدير النظام، وسيتم تسجيل الحدث في سجل التدقيق المركزي.")
-                    reopen_reason = st.text_input(
-                        "سبب إعادة الفتح والتعديل (إلزامي):",
-                        placeholder="مثال: تصحيح تقييم بند أو إعادة اعتماد توقيع بعد مراجعة الجودة",
-                        key=f"reopen_reason_{unique_key}",
-                    )
-                    clear_old_sigs = st.checkbox(
-                        "مسح التوقيعات السابقة لإعادة اعتمادها بعد التعديل (موصى به)",
-                        value=True,
-                        key=f"reopen_clear_sigs_{unique_key}",
-                    )
-                    admin_reopen_pin = st.text_input(
-                        "أدخل الرمز السري (PIN) الخاص بحساب Admin:",
-                        type="password",
-                        key=f"reopen_pin_{unique_key}",
-                    )
-                    if st.button("🔓 تأكيد إعادة فتح المراجعة للتعديل", type="primary", key=f"reopen_btn_{unique_key}"):
+        with header_slot:
+            render_enterprise_section_header(
+                "01",
+                t("بيانات المراجعة والتحكم في المسودة"),
+                status_label=hdr_status_lbl,
+                status_tone=hdr_status_tone,
+                code_ref=unique_key,
+            )
+
+        render_enterprise_section_heading(t("حالة المسودة"))
+
+        if plan_meta and str(plan_meta["plan_status"] or "OPEN").upper() != "APPROVED" and not is_restricted:
+            render_enterprise_notice(
+                t("تنبيه حالة الخطة الربعية"),
+                t_fmt(
+                    f"قائمة توزيع {selected_cycle_lbl} ما زالت بحالة مسودة (OPEN). يُفضل اعتمادها في التبويب الأول قبل تنفيذ المراجعات.",
+                    f"Distribution plan {selected_cycle_lbl} is still a draft (OPEN). Recommended to approve it in the Plan tab first.",
+                ),
+                tone="info",
+            )
+
+        if is_followup_record:
+            render_enterprise_notice(
+                t("وضع مراجعة المتابعة"),
+                t_fmt(
+                    f"تم فتح سجل مستقل ({unique_key}) حفاظاً على المراجعة الأصلية المغلقة ({base_unique_key}).",
+                    f"Opened an independent follow-up record ({unique_key}) preserving the original closed audit ({base_unique_key}).",
+                ),
+                tone="info",
+            )
+
+        if is_closed_permanently:
+            render_enterprise_notice(
+                t("المراجعة مغلقة ومعتمدة نهائياً (CLOSE)"),
+                t_fmt(
+                    f"هذه المراجعة ({unique_key}) مُغلقة نهائياً بحالة (CLOSE) ومعتمدة. لا يمكن تعديل بياناتها أو توقيعاتها إلا بصلاحية مدير النظام (Admin) مع توثيق السبب.",
+                    f"This audit ({unique_key}) is permanently closed (CLOSE) and approved. Data/signatures can only be modified by System Admin with a documented reason.",
+                ),
+                tone="danger",
+            )
+
+            if has_permission("reopen_closed_audit"):
+                with st.expander(t("إعادة فتح المراجعة المغلقة للتعديل الاستثنائي (صلاحية مدير النظام)"), icon=":material/lock_open:"):
+                    st.warning(t("تحذير حوكمة: إعادة فتح مراجعة مغلقة (CLOSE → OPEN) يتطلب سبباً موثقاً وتأكيد الرمز السري لمدير النظام، وسيتم تسجيل الحدث في سجل التدقيق المركزي."))
+                    re_c1, re_c2 = st.columns([1.55, 1.0])
+                    with re_c1:
+                        reopen_reason = st.text_input(
+                            t("سبب إعادة الفتح والتعديل (إلزامي):"),
+                            placeholder=t("مثال: تصحيح تقييم بند أو إعادة اعتماد توقيع بعد مراجعة الجودة"),
+                            key=f"reopen_reason_{unique_key}",
+                        )
+                        clear_old_sigs = st.checkbox(
+                            t("مسح التوقيعات السابقة لإعادة اعتمادها بعد التعديل (موصى به)"),
+                            value=True,
+                            key=f"reopen_clear_sigs_{unique_key}",
+                        )
+                    with re_c2:
+                        admin_reopen_pin = st.text_input(
+                            t("أدخل الرمز السري (PIN) الخاص بحساب Admin:"),
+                            type="password",
+                            key=f"reopen_pin_{unique_key}",
+                        )
+                        reopen_clicked = st.button(
+                            t("تأكيد إعادة فتح المراجعة للتعديل"),
+                            type="primary",
+                            width="stretch",
+                            key=f"reopen_btn_{unique_key}",
+                        )
+                    if reopen_clicked:
                         if str((get_current_user() or {}).get("role") or "").lower().strip() != "admin":
-                            st.error("⛔ هذه العملية مقتصرة على مدير النظام (Admin) فقط.")
+                            st.error(t("⛔ هذه العملية مقتصرة على مدير النظام (Admin) فقط."))
                             st.stop()
                         if not reopen_reason.strip():
-                            st.error("❌ يرجى كتابة سبب إعادة الفتح أولاً لتوثيقه في سجل التدقيق.")
+                            st.error(t("❌ يرجى كتابة سبب إعادة الفتح أولاً لتوثيقه في سجل التدقيق."))
                             st.stop()
                         ok_pin, _, pin_err = verify_pin_with_lockout(curr_u["id"], admin_reopen_pin, conn=conn)
                         if not ok_pin:
@@ -948,16 +1095,32 @@ def render_tab_exec(conn):
                             sys_logger.warning(
                                 f"REOPEN_CLOSED_AUDIT: uk={unique_key} clear_sigs={clear_old_sigs} reason={reopen_reason.strip()} by={u_name}"
                             )
-                            st.success("🔓 تم إعادة فتح المراجعة بحالة (OPEN) وتوثيق السبب في سجل التدقيق.")
+                            st.success(t("🔓 تم إعادة فتح المراجعة بحالة (OPEN) وتوثيق السبب في سجل التدقيق."))
                             st.rerun()
                         except Exception as ex:
                             conn.rollback()
                             sys_logger.exception(f"Error reopening audit {unique_key}: {ex}")
-                            st.error(f"❌ تعذّر إعادة فتح المراجعة: {ex}")
+                            st.error(f"{t_fmt('❌ تعذّر إعادة فتح المراجعة:', '❌ Failed to reopen audit:')} {ex}")
         elif wf_state == "OPEN":
-            st.markdown(f"""<div class="draft-banner">
-📝 يوجد مسودة محفوظة بحالة (OPEN) لهذه المراجعة (<code>{safe_uk_html}</code>). تم استرجاع الإجابات المحفوظة تلقائياً لاستكمالها.
-</div>""", unsafe_allow_html=True)
+            render_enterprise_notice(
+                t("وضع المسودة المفتوحة قيد التحرير"),
+                t_fmt(
+                    f"يوجد مسودة محفوظة بحالة (OPEN) لهذه المراجعة ({unique_key}). تم استرجاع الإجابات المحفوظة تلقائياً لاستكمالها قبل الاعتماد النهائي.",
+                    f"An editable draft (OPEN) exists for ({unique_key}). Saved responses were restored automatically.",
+                ),
+                tone="amber",
+            )
+        else:
+            render_enterprise_notice(
+                t("سجل مراجعة جديد"),
+                t_fmt(
+                    f"لم يتم حفظ مسودة لهذه المراجعة ({unique_key}) بعد. يمكنك استكمال البيانات أدناه وبنود الفحص ثم الحفظ من القسم 06.",
+                    f"No draft saved for ({unique_key}) yet. Complete the fields and checklist below, then save in Section 06.",
+                ),
+                tone="info",
+            )
+
+        render_enterprise_divider()
 
         saved_hdr_row = conn.execute("SELECT * FROM audit_headers WHERE unique_key = ?", (unique_key,)).fetchone()
         saved_hdr = dict(saved_hdr_row) if saved_hdr_row else {}
@@ -977,19 +1140,31 @@ def render_tab_exec(conn):
         planned_dt_val = parse_date_safe(saved_hdr.get("audit_date") or sched_context.get("planned_date"))
         notif_dt_val = parse_date_safe(saved_hdr.get("notification_date"))
 
-        col5_d, col6_d, col7_d, col8_d = st.columns(4)
-        with col5_d:
-            notif_date = st.date_input("تاريخ الإخطار:", value=notif_dt_val, disabled=lock_audit_fields)
-        with col6_d:
-            audit_date = st.date_input("التاريخ الفعلي لتنفيذ المراجعة:", value=planned_dt_val, disabled=lock_audit_fields)
-        with col7_d:
-            audit_time = st.text_input("توقيت المراجعة:", value=saved_hdr.get("audit_time") or "11:00 ص", disabled=lock_audit_fields)
-        with col8_d:
-            auditee_name = st.text_input("المراجع عليه (مدير الإدارة / المختص):", value=default_mgr, disabled=lock_audit_fields)
+        render_enterprise_section_heading(t("بيانات الموعد والجهة المراجع عليها"))
+        if lock_audit_fields:
+            lock_reason_txt = (
+                t("حقول الموعد والجهة المراجع عليها للقراءة فقط لأن المراجعة مغلقة ومعتمدة نهائياً (CLOSE).")
+                if is_closed_permanently
+                else t("حقول الموعد والجهة المراجع عليها للقراءة فقط وفق صلاحية الجهة المراجع عليها.")
+            )
+            st.caption(lock_reason_txt)
+
+        dt_row1_c1, dt_row1_c2 = st.columns(2)
+        with dt_row1_c1:
+            notif_date = st.date_input(t("تاريخ الإخطار:"), value=notif_dt_val, disabled=lock_audit_fields)
+        with dt_row1_c2:
+            audit_date = st.date_input(t("التاريخ الفعلي لتنفيذ المراجعة:"), value=planned_dt_val, disabled=lock_audit_fields)
+
+        dt_row2_c1, dt_row2_c2 = st.columns(2)
+        with dt_row2_c1:
+            audit_time = st.text_input(t("توقيت المراجعة:"), value=saved_hdr.get("audit_time") or "11:00 ص", disabled=lock_audit_fields)
+        with dt_row2_c2:
+            auditee_name = st.text_input(t("المراجع عليه (مدير الإدارة / المختص):"), value=default_mgr, disabled=lock_audit_fields)
 
     # القسم 2: فريق المراجعة الداخلية
-    with st.container(border=True):
+    with st.container(border=True, key="ent_card_exec_02"):
         _section_header("02", "فريق المراجعة الداخلية والاتفاق على الموعد", "IMP-IA-F02")
+        render_enterprise_section_heading(t("تشكيل فريق المراجعة والاعتماد"))
         auditors_df = pd.read_sql_query("SELECT * FROM auditors_team", conn)
         qa_users_df = pd.read_sql_query("SELECT id, full_name FROM users_sign WHERE is_active = 1", conn)
 
@@ -1029,7 +1204,7 @@ def render_tab_exec(conn):
                     default_aud_list = [auditor_names[0]]
 
             selected_auditors = st.multiselect(
-                "أعضاء فريق المراجعة:",
+                t("أعضاء فريق المراجعة:"),
                 auditor_names,
                 default=default_aud_list,
                 disabled=lock_audit_fields
@@ -1049,7 +1224,7 @@ def render_tab_exec(conn):
                         qa_default_idx = i
                         break
 
-            qa_manager = st.selectbox("مدير إدارة توكيد الجودة:", qa_names, index=qa_default_idx, disabled=lock_audit_fields)
+            qa_manager = st.selectbox(t("مدير إدارة توكيد الجودة:"), qa_names, index=qa_default_idx, disabled=lock_audit_fields)
 
         team_records = []
         if selected_auditors:
@@ -1066,19 +1241,21 @@ def render_tab_exec(conn):
                 row_a["team_role"] = "رئيس فريق المراجعة" if idx == 0 else (row_a.get("team_role") or "عضو")
                 team_records.append(row_a)
 
+        render_enterprise_divider()
+        render_enterprise_section_heading(t("الاتفاق على موعد المراجعة (IMP-IA-F02)"))
         c_agr1, c_agr2 = st.columns(2)
         with c_agr1:
             agr_idx = 1 if saved_hdr.get("date_agreed") == "لا" else 0
-            date_agreed = st.radio("قرار المراجع عليه بخصوص الموعد:", ["نعم", "لا"], index=agr_idx, horizontal=True, disabled=lock_audit_fields)
+            date_agreed = st.radio(t("قرار المراجع عليه بخصوص الموعد:"), ["نعم", "لا"], index=agr_idx, format_func=fmt_tr(), horizontal=True, disabled=lock_audit_fields)
         with c_agr2:
-            alt_date = st.text_input("الموعد البديل (في حالة الرفض خلال 48 ساعة):", value=saved_hdr.get("alt_date") or "", disabled=(date_agreed == "نعم" or lock_audit_fields))
+            alt_date = st.text_input(t("الموعد البديل (في حالة الرفض خلال 48 ساعة):"), value=saved_hdr.get("alt_date") or "", disabled=(date_agreed == "نعم" or lock_audit_fields))
 
         if team_records and has_permission("view_qualifications"):
-            with st.expander("🪪 عرض البطاقة الشخصية وشهادات فريق هذه المراجعة (للرد على المراجع الخارجي)", expanded=False, on_change="rerun") as qual_exp:
+            with st.expander(t("عرض البطاقة الشخصية وشهادات فريق هذه المراجعة (للرد على المراجع الخارجي)"), icon=":material/badge:", expanded=False, on_change="rerun") as qual_exp:
                 if qual_exp.open:
                     team_names_for_qual = [str(m.get("full_name") or "").strip() for m in team_records if str(m.get("full_name") or "").strip()]
                     sel_team_aud = (
-                        st.selectbox("اختر المراجع من فريق هذه المراجعة:", team_names_for_qual, key=f"exec_qual_pick_{unique_key}")
+                        st.selectbox(t("اختر المراجع من فريق هذه المراجعة:"), team_names_for_qual, key=f"exec_qual_pick_{unique_key}")
                         if len(team_names_for_qual) > 1
                         else team_names_for_qual[0]
                     )
@@ -1093,8 +1270,8 @@ def render_tab_exec(conn):
                         st.info(f"ℹ️ المراجع ({sel_team_aud}) غير مسجل في جدول `auditors_team`.")
 
     # القسم 3: قائمة بنود المراجعة القياسية
-    with st.container(border=True):
-        _section_header("03", "قائمة بنود المراجعة القياسية (Checklist)", "IMP-IA-F03")
+    with st.container(border=True, key="ent_card_exec_03"):
+        sec03_header_slot = st.container()
 
         checklist_df = pd.read_sql_query(
             "SELECT * FROM dept_checklist WHERE factory = ? AND department = ?",
@@ -1109,18 +1286,26 @@ def render_tab_exec(conn):
             )
 
         if checklist_df.empty:
-            st.warning("⚠️ لا توجد بنود مراجعة مسجلة في جدول `dept_checklist` لهذه الإدارة.")
+            with sec03_header_slot:
+                render_enterprise_section_header(
+                    "03",
+                    t("قائمة بنود المراجعة القياسية"),
+                    title_en_suffix="(Checklist)",
+                    code_ref="IMP-IA-F03",
+                )
+            st.warning(t("⚠️ لا توجد بنود مراجعة مسجلة في جدول `dept_checklist` لهذه الإدارة."))
             return
 
         if not lock_audit_fields:
             tool_c1, tool_c2, _ = st.columns([1.3, 1.5, 2])
             with tool_c1:
-                if st.button("🧹 تصفير الإجابات (مراجعة جديدة)", width="stretch"):
+                if st.button(t("تصفير الإجابات (مراجعة جديدة)"), icon=":material/restart_alt:", width="stretch"):
                     st.session_state[f"reset_flag_{unique_key}"] = True
                     st.session_state.pop(f"fetched_map_{unique_key}", None)
+                    _clear_chk_edit_state(unique_key)
                     st.rerun()
             with tool_c2:
-                if st.button("🔄 سحب نتائج التحقق المرجعية", width="stretch"):
+                if st.button(t("سحب نتائج التحقق المرجعية"), icon=":material/sync:", width="stretch"):
                     prev_rows = conn.execute(
                         "SELECT question_text, verification, notes FROM audit_archive WHERE department = ? AND verification != '' ORDER BY id DESC",
                         (selected_dept,)
@@ -1132,7 +1317,11 @@ def render_tab_exec(conn):
                             f_map[qk] = (pr["verification"], pr["notes"])
                     st.session_state[f"fetched_map_{unique_key}"] = f_map
                     st.session_state.pop(f"reset_flag_{unique_key}", None)
-                    st.success(f"✅ تم مطابقة وسحب **{len(f_map)}** بند من الأرشيف المرجعي.")
+                    _clear_chk_edit_state(unique_key)
+                    st.success(t_fmt(
+                        f"✅ تم مطابقة وسحب **{len(f_map)}** بند من الأرشيف المرجعي.",
+                        f"✅ Matched and pulled **{len(f_map)}** item(s) from the reference archive.",
+                    ))
 
         arch_saved_rows = conn.execute(
             "SELECT question_text, verification, notes, action_number FROM audit_archive WHERE unique_key = ?",
@@ -1146,28 +1335,36 @@ def render_tab_exec(conn):
 
         is_reset = st.session_state.get(f"reset_flag_{unique_key}", False)
         fetched_map = st.session_state.get(f"fetched_map_{unique_key}", {})
+        chk_edits_key = f"chk_edits_{unique_key}"
+        chk_edits_map = st.session_state.get(chk_edits_key, {})
 
         ver_list, notes_list, act_list = [], [], []
-        for _, row_c in checklist_df.iterrows():
+        for idx_c, (_, row_c) in enumerate(checklist_df.iterrows()):
             q_clean = clean_text(row_c["question_text"])
             def_ev = row_c["default_evidence"] or ""
 
             if is_reset and not lock_audit_fields:
-                ver_list.append("")
-                notes_list.append("")
-                act_list.append("")
+                v_val, n_val, a_val = "", "", ""
             elif q_clean in fetched_map and not lock_audit_fields:
-                ver_list.append(fetched_map[q_clean][0] or "")
-                notes_list.append(fetched_map[q_clean][1] or def_ev)
-                act_list.append("")
+                v_val = fetched_map[q_clean][0] or ""
+                n_val = fetched_map[q_clean][1] or def_ev
+                a_val = ""
             elif q_clean in saved_answers_map:
-                ver_list.append(saved_answers_map[q_clean][0] or "")
-                notes_list.append(saved_answers_map[q_clean][1] or def_ev)
-                act_list.append(saved_answers_map[q_clean][2] or "")
+                v_val = saved_answers_map[q_clean][0] or ""
+                n_val = saved_answers_map[q_clean][1] or def_ev
+                a_val = saved_answers_map[q_clean][2] or ""
             else:
-                ver_list.append("")
-                notes_list.append(def_ev)
-                act_list.append("")
+                v_val, n_val, a_val = "", def_ev, ""
+
+            if not lock_audit_fields and idx_c in chk_edits_map:
+                row_ov = chk_edits_map[idx_c]
+                v_val = row_ov.get("ver", v_val)
+                n_val = row_ov.get("notes", n_val)
+                a_val = row_ov.get("act", a_val)
+
+            ver_list.append(v_val)
+            notes_list.append(n_val)
+            act_list.append(a_val)
 
         prep_df = pd.DataFrame({
             "م": range(1, len(checklist_df) + 1),
@@ -1177,31 +1374,133 @@ def render_tab_exec(conn):
             "الحالة": ver_list,
             "رقم الإجراء": act_list,
         })
+        edited_df = prep_df.copy()
 
-        edited_df = st.data_editor(
-            prep_df,
-            width="stretch",
-            hide_index=True,
-            height=420,
-            disabled=True if lock_audit_fields else ["م", "كود الوثيقة", "بند المراجعة"],
-            column_config={
-                "م": st.column_config.NumberColumn("م", disabled=True, width="small"),
-                "كود الوثيقة": st.column_config.TextColumn("كود الوثيقة", disabled=True, width="small"),
-                "بند المراجعة": st.column_config.TextColumn("بند المراجعة", disabled=True, width="large"),
-                "ما تم التحقق منه (الدلائل)": st.column_config.TextColumn("ما تم التحقق منه (الدلائل)", width="large"),
-                "الحالة": st.column_config.SelectboxColumn(
-                    "الحالة",
-                    options=["", "مطابق", "غير مطابق", "لا ينطبق"],
-                    width="small"
-                ),
-                "رقم الإجراء": st.column_config.TextColumn("رقم الإجراء (إلزامي لغير المطابق)", width="small"),
-            }
-        )
+        compliant_cnt = int((edited_df["الحالة"].fillna("").str.strip() == "مطابق").sum())
+        non_compliant_cnt = int((edited_df["الحالة"].fillna("").str.strip() == "غير مطابق").sum())
+        sec03_pills = [(f"{compliant_cnt} {t('بنداً — مطابق')}", "emerald", True)]
+        if non_compliant_cnt > 0:
+            sec03_pills.append((f"{non_compliant_cnt} {t('بنداً — غير مطابق')}", "danger", False))
+
+        with sec03_header_slot:
+            render_enterprise_section_header(
+                "03",
+                t("قائمة بنود المراجعة القياسية"),
+                title_en_suffix="(Checklist)",
+                summary_pills=sec03_pills,
+                code_ref="IMP-IA-F03",
+            )
+
+        render_checklist_html_table(edited_df)
+
+        if not lock_audit_fields and not edited_df.empty:
+            with st.container(border=True, key=f"chk_quick_edit_{unique_key}"):
+                render_enterprise_section_heading(t("تعديل بنود القائمة"))
+                row_indices = list(range(len(edited_df)))
+                sel_state_key = f"chk_sel_idx_{unique_key}"
+                if st.session_state.get(sel_state_key) not in row_indices:
+                    st.session_state[sel_state_key] = 0
+
+                def _fmt_chk_option(idx: int, _tr=fmt_tr()) -> str:
+                    r = edited_df.iloc[idx]
+                    n_s = str(r["م"])
+                    c_s = str(r["كود الوثيقة"] or "").strip()
+                    q_s = str(r["بند المراجعة"] or "").strip()
+                    v_raw = str(r["الحالة"] or "").strip()
+                    v_s = _tr(v_raw) if v_raw else _tr("غير محدد")
+                    q_short = q_s[:70] + ("…" if len(q_s) > 70 else "")
+                    return f"{n_s}. [{c_s}] ({v_s}) — {q_short}" if c_s else f"{n_s}. ({v_s}) — {q_short}"
+
+                sel_idx = st.selectbox(
+                    t("اختر البند المراد تعديله:"),
+                    options=row_indices,
+                    format_func=_fmt_chk_option,
+                    key=sel_state_key,
+                )
+
+                cur_row = edited_df.iloc[sel_idx]
+                cur_q_full = str(cur_row["بند المراجعة"] or "")
+                cur_code = str(cur_row["كود الوثيقة"] or "").strip()
+                cur_notes = str(cur_row["ما تم التحقق منه (الدلائل)"] or "")
+                cur_ver = str(cur_row["الحالة"] or "").strip()
+                cur_act = str(cur_row["رقم الإجراء"] or "")
+
+                _chk_status_options = ["", "مطابق", "غير مطابق", "لا ينطبق"]
+                if cur_ver not in _chk_status_options:
+                    cur_ver = ""
+
+                is_dark_q = get_theme() == "dark"
+                qb_bg = "#1E293B" if is_dark_q else "#F8FAFC"
+                qb_bd = "#334155" if is_dark_q else "#DCE2EA"
+                qb_acc = "#2563EB" if is_dark_q else "#183B63"
+                qb_txt = "#E2E8F0" if is_dark_q else "#1E293B"
+                qb_hi = "#93C5FD" if is_dark_q else "#183B63"
+                cb_bg = "#0F172A" if is_dark_q else "#FFFFFF"
+                cb_txt = "#CBD5E1" if is_dark_q else "#334155"
+                code_badge_html = (
+                    f'<span style="display:inline-block; background:{cb_bg}; border:1px solid {qb_bd}; border-radius:4px; padding:1px 7px; font-size:0.75rem; font-weight:600; color:{cb_txt}; direction:ltr; margin:0 6px;">{html.escape(cur_code, quote=True)}</span>'
+                    if cur_code else ""
+                )
+                item_lbl = t_fmt("البند", "Item")
+                st.markdown(
+                    f'<div style="background:{qb_bg}; border:1px solid {qb_bd}; border-{"left" if t("م") == "#" else "right"}:3px solid {qb_acc}; border-radius:6px; padding:10px 14px; margin:4px 0 10px 0; font-size:0.875rem; color:{qb_txt}; line-height:1.55;">'
+                    f'<strong style="color:{qb_hi};">{item_lbl} {html.escape(str(cur_row["م"]), quote=True)}:</strong> {code_badge_html}'
+                    f'<span>{html.escape(cur_q_full, quote=True)}</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
+                k_notes = f"chk_ed_notes_{unique_key}_{sel_idx}"
+                k_ver = f"chk_ed_ver_{unique_key}_{sel_idx}"
+                k_act = f"chk_ed_act_{unique_key}_{sel_idx}"
+
+                if k_notes not in st.session_state:
+                    st.session_state[k_notes] = cur_notes
+                if k_ver not in st.session_state:
+                    st.session_state[k_ver] = cur_ver
+                if k_act not in st.session_state:
+                    st.session_state[k_act] = cur_act
+
+                def _sync_chk_row_edit(r_idx: int, kn: str, kv: str, ka: str) -> None:
+                    cur_map = dict(st.session_state.get(chk_edits_key, {}))
+                    cur_map[r_idx] = {
+                        "notes": str(st.session_state.get(kn, "") or ""),
+                        "ver": str(st.session_state.get(kv, "") or "").strip(),
+                        "act": str(st.session_state.get(ka, "") or ""),
+                    }
+                    st.session_state[chk_edits_key] = cur_map
+
+                st.text_area(
+                    t("ما تم التحقق منه (الدلائل):"),
+                    key=k_notes,
+                    height=96,
+                    on_change=_sync_chk_row_edit,
+                    kwargs={"r_idx": sel_idx, "kn": k_notes, "kv": k_ver, "ka": k_act},
+                )
+                qe_c1, qe_c2 = st.columns([1, 1.35])
+                with qe_c1:
+                    st.selectbox(
+                        t("الحالة:"),
+                        options=_chk_status_options,
+                        key=k_ver,
+                        format_func=lambda s, _tr=fmt_tr(): _tr(s) if s else _tr("— غير محدد —"),
+                        on_change=_sync_chk_row_edit,
+                        kwargs={"r_idx": sel_idx, "kn": k_notes, "kv": k_ver, "ka": k_act},
+                    )
+                with qe_c2:
+                    st.text_input(
+                        t("رقم الإجراء (إلزامي لغير المطابق):"),
+                        key=k_act,
+                        placeholder=t("مثال: CAR-01 أو 1"),
+                        on_change=_sync_chk_row_edit,
+                        kwargs={"r_idx": sel_idx, "kn": k_notes, "kv": k_ver, "ka": k_act},
+                    )
+                st.caption(t("ينعكس التعديل لحظياً في الجدول والعدّادات بالأعلى بمجرد اختيار الحالة أو الخروج من حقل النص (أو Ctrl+Enter في الدلائل)."))
 
         checklist_notes = st.text_input(
-            "ملاحظات عامة على قائمة المراجعة (تظهر في خانة الملاحظات بنموذج IMP-IA-F03):",
+            t("ملاحظات عامة على قائمة المراجعة (تظهر في خانة الملاحظات بنموذج IMP-IA-F03):"),
             value=saved_hdr.get("checklist_notes") or "",
-            placeholder="اتركه فارغاً ليظهر (لا يوجد) في الطباعة...",
+            placeholder=t("اتركه فارغاً ليظهر (لا يوجد) في الطباعة..."),
             disabled=lock_audit_fields,
         )
 
@@ -1214,13 +1513,21 @@ def render_tab_exec(conn):
 
         if not lock_audit_fields:
             if blank_items_count > 0:
-                b_w1, b_w2 = st.columns([2.5, 1.2])
+                b_w1, b_w2 = st.columns([2.5, 1.2], vertical_alignment="center")
                 with b_w1:
-                    st.warning(f"⚠️ تنبيه: يوجد عدد **{blank_items_count}** بند بدون تقييم في عمود (الحالة) — يجب استكمالها قبل الإغلاق النهائي.")
+                    st.warning(t_fmt(
+                        f"⚠️ تنبيه: يوجد عدد **{blank_items_count}** بند بدون تقييم في عمود (الحالة) — يجب استكمالها قبل الإغلاق النهائي.",
+                        f"⚠️ Warning: **{blank_items_count}** checklist item(s) have no Status rating — complete them before closing.",
+                    ))
                 with b_w2:
-                    if st.button(f"☑️ تعيين الفارغ ({blank_items_count}) كـ مطابق", width="stretch", key=f"fill_blanks_{unique_key}"):
+                    if st.button(
+                        t_fmt(f"تعيين الفارغ ({blank_items_count}) كـ مطابق", f"Mark Blanks ({blank_items_count}) Compliant"),
+                        icon=":material/check_box:",
+                        width="stretch",
+                        key=f"fill_blanks_{unique_key}",
+                    ):
                         if check_audit_workflow_state(conn, unique_key) == "CLOSE" or not is_auditor_or_above:
-                            st.error("⛔ غير مصرح لك بتعديل بنود الفحص لهذه المراجعة.")
+                            st.error(t("⛔ غير مصرح لك بتعديل بنود الفحص لهذه المراجعة."))
                             st.stop()
                         filled_df = edited_df.copy()
                         empty_mask = filled_df["الحالة"].fillna("").str.strip() == ""
@@ -1247,68 +1554,81 @@ def render_tab_exec(conn):
                         )
                         st.session_state.pop(f"reset_flag_{unique_key}", None)
                         st.session_state.pop(f"fetched_map_{unique_key}", None)
+                        _clear_chk_edit_state(unique_key)
                         st.rerun()
 
             if nc_missing_rows:
                 missing_nums_str = "، ".join([str(x) for x in nc_missing_rows])
-                st.error(f"🚨 تنبيه إلزامي: تم اختيار **(غير مطابق)** في البنود رقم (**{missing_nums_str}**) بدون إدخال **(رقم الإجراء)**! لن يُسمح بالإغلاق النهائي (CLOSE) قبل إدخال أرقام الإجراءات التصحيحية.")
+                st.error(t_fmt(
+                    f"🚨 تنبيه إلزامي: تم اختيار **(غير مطابق)** في البنود رقم (**{missing_nums_str}**) بدون إدخال **(رقم الإجراء)**! لن يُسمح بالإغلاق النهائي (CLOSE) قبل إدخال أرقام الإجراءات التصحيحية.",
+                    f"🚨 Mandatory Notice: **Non-Compliant** selected on item(s) (**{missing_nums_str}**) without an **Action #**! Final close (CLOSE) is blocked until entered.",
+                ))
 
     # القسم 4: خلاصة التقرير الفني
-    with st.container(border=True):
+    with st.container(border=True, key="ent_card_exec_04"):
         _section_header("04", "خلاصة التقرير الفني واتفاق الـ CAPA", "IMP-IA-F04")
+        render_enterprise_section_heading(t("النتائج العامة والتوافق والفاعلية"))
         r_col1, r_col2 = st.columns(2)
         with r_col1:
-            gen_result_1 = st.text_input("النتيجة العامة (1):", value=saved_hdr.get("gen_result_1") or "تم تنفيذ عملية المراجعة بصورة إيجابية وفعالة.", disabled=lock_audit_fields)
-            gen_result_2 = st.text_input("النتيجة العامة (2):", value=saved_hdr.get("gen_result_2") or "تم الحصول على جميع الدلائل المادية المطلوبة من المراجع عليه مما أدى إلى سهولة تنفيذ عملية المراجعة.", disabled=lock_audit_fields)
-            gen_result_3 = st.text_input("النتيجة العامة (3):", value=saved_hdr.get("gen_result_3") or "", disabled=lock_audit_fields)
-            eff_1 = st.text_input("التوافق والفاعلية (1):", value=saved_hdr.get("eff_1") or "جميع الأنشطة التي تقوم الإدارة بتنفيذها تتوافق مع متطلبات النظام الإداري المتكامل ويتم تطبيقها بفاعلية.", disabled=lock_audit_fields)
-            eff_2 = st.text_input("التوافق والفاعلية (2):", value=saved_hdr.get("eff_2") or "", disabled=lock_audit_fields)
-            eff_3 = st.text_input("التوافق والفاعلية (3):", value=saved_hdr.get("eff_3") or "", disabled=lock_audit_fields)
+            gen_result_1 = st.text_input(t("النتيجة العامة (1):"), value=saved_hdr.get("gen_result_1") or "تم تنفيذ عملية المراجعة بصورة إيجابية وفعالة.", disabled=lock_audit_fields)
+            gen_result_2 = st.text_input(t("النتيجة العامة (2):"), value=saved_hdr.get("gen_result_2") or "تم الحصول على جميع الدلائل المادية المطلوبة من المراجع عليه مما أدى إلى سهولة تنفيذ عملية المراجعة.", disabled=lock_audit_fields)
+            gen_result_3 = st.text_input(t("النتيجة العامة (3):"), value=saved_hdr.get("gen_result_3") or "", disabled=lock_audit_fields)
         with r_col2:
-            opp_1 = st.text_input("فرصة تحسين (1):", value=saved_hdr.get("opp_1") or "", disabled=lock_audit_fields)
-            opp_2 = st.text_input("فرصة تحسين (2):", value=saved_hdr.get("opp_2") or "", disabled=lock_audit_fields)
-            opp_3 = st.text_input("فرصة تحسين (3):", value=saved_hdr.get("opp_3") or "", disabled=lock_audit_fields)
+            eff_1 = st.text_input(t("التوافق والفاعلية (1):"), value=saved_hdr.get("eff_1") or "جميع الأنشطة التي تقوم الإدارة بتنفيذها تتوافق مع متطلبات النظام الإداري المتكامل ويتم تطبيقها بفاعلية.", disabled=lock_audit_fields)
+            eff_2 = st.text_input(t("التوافق والفاعلية (2):"), value=saved_hdr.get("eff_2") or "", disabled=lock_audit_fields)
+            eff_3 = st.text_input(t("التوافق والفاعلية (3):"), value=saved_hdr.get("eff_3") or "", disabled=lock_audit_fields)
+
+        render_enterprise_divider()
+        render_enterprise_section_heading(t("فرص التحسين والبنود غير المراجعة"))
+        o_col1, o_col2 = st.columns(2)
+        with o_col1:
+            opp_1 = st.text_input(t("فرصة تحسين (1):"), value=saved_hdr.get("opp_1") or "", disabled=lock_audit_fields)
+            opp_2 = st.text_input(t("فرصة تحسين (2):"), value=saved_hdr.get("opp_2") or "", disabled=lock_audit_fields)
+            opp_3 = st.text_input(t("فرصة تحسين (3):"), value=saved_hdr.get("opp_3") or "", disabled=lock_audit_fields)
+        with o_col2:
             unreviewed_items = st.text_input(
-                "البنود التي لم تتم مراجعتها:",
+                t("البنود التي لم تتم مراجعتها:"),
                 value=saved_hdr.get("unreviewed_items") or "تم المراجعة على جميع البنود المطلوب مراجعتها وفقاً لقائمة المراجعة ولا يوجد بنود لم يتم المراجعة عليها.",
                 disabled=lock_audit_fields
             )
             nc_auto_count = int((edited_df["الحالة"].fillna("").str.strip() == "غير مطابق").sum())
             capa_count = st.text_input(
-                "عدد طلبات الإجراءات التصحيحية والوقائية (CAPA — يُحسب تلقائياً):",
+                t("عدد طلبات الإجراءات التصحيحية والوقائية (CAPA — يُحسب تلقائياً):"),
                 value=str(nc_auto_count),
                 disabled=True
             )
 
-        st.markdown('<div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 10px 0;"></div>', unsafe_allow_html=True)
+        render_enterprise_divider()
+        render_enterprise_section_heading(t("سادساً: الاتفاق على التاريخ المخطط لتصحيح عدم المطابقة"))
         cp_c1, cp_c2, cp_c3 = st.columns([1.1, 1.6, 1.1])
         saved_capa_agr = str(saved_hdr.get("capa_date_agreed") or "").strip()
         capa_agr_opts = ["نعم", "لا", "غير منطبق"]
         capa_agr_idx = capa_agr_opts.index(saved_capa_agr) if saved_capa_agr in capa_agr_opts else (0 if nc_auto_count > 0 else 2)
         with cp_c1:
             capa_date_agreed = st.radio(
-                "سادساً: الاتفاق على التاريخ المخطط لتصحيح عدم المطابقة:",
+                t("سادساً: الاتفاق على التاريخ المخطط لتصحيح عدم المطابقة:"),
                 capa_agr_opts,
                 index=capa_agr_idx,
+                format_func=fmt_tr(),
                 horizontal=True,
                 disabled=lock_audit_fields,
             )
         with cp_c2:
             capa_delay_reason = st.text_input(
-                "أسباب عدم الاتفاق (في حالة الإجابة لا):",
+                t("أسباب عدم الاتفاق (في حالة الإجابة لا):"),
                 value=saved_hdr.get("capa_delay_reason") or "",
                 disabled=(capa_date_agreed != "لا" or lock_audit_fields),
             )
         with cp_c3:
             capa_alt_date = st.text_input(
-                "التاريخ المخطط البديل للتنفيذ:",
+                t("التاريخ المخطط البديل للتنفيذ:"),
                 value=saved_hdr.get("capa_alt_date") or "",
                 placeholder="YYYY-MM-DD",
                 disabled=(capa_date_agreed != "لا" or lock_audit_fields),
             )
 
     # القسم 5: وحدة التوقيع الإلكتروني حسب تسلسل مراحل المراجعة
-    with st.container(border=True):
+    with st.container(border=True, key="ent_card_exec_05"):
         _section_header("05", "التوقيع الإلكتروني للنماذج حسب مرحلة التنفيذ", "PBKDF2 PIN + SHA-256 Integrity")
 
         sigs_raw_df = pd.read_sql_query(
@@ -1334,9 +1654,15 @@ def render_tab_exec(conn):
 
         if not is_closed_permanently:
             if missing_signatures_labels:
-                st.info(f"📋 إجمالي التوقيعات المعتمدة لهذه المراجعة: **{done_req_sigs} من {total_req_sigs}** — التوقيع متاح حصرياً للمستخدم النشط المطابق للدور والاسم.")
+                st.info(t_fmt(
+                    f"📋 إجمالي التوقيعات المعتمدة لهذه المراجعة: **{done_req_sigs} من {total_req_sigs}** — التوقيع متاح حصرياً للمستخدم النشط المطابق للدور والاسم.",
+                    f"📋 Total Approved Signatures: **{done_req_sigs} of {total_req_sigs}** — Signing requires active user matching both role and name.",
+                ))
             else:
-                st.success(f"✅ تم استيفاء جميع توقيعات المراحل الثلاث ({total_req_sigs} من {total_req_sigs}) بنجاح. المراجعة جاهزة للإغلاق النهائي.")
+                st.success(t_fmt(
+                    f"✅ تم استيفاء جميع توقيعات المراحل الثلاث ({total_req_sigs} من {total_req_sigs}) بنجاح. المراجعة جاهزة للإغلاق النهائي.",
+                    f"✅ All three stages' signatures ({total_req_sigs} of {total_req_sigs}) completed. Audit is ready to close.",
+                ))
 
             users_df = pd.read_sql_query("SELECT id, full_name FROM users_sign WHERE is_active = 1", conn)
             signer_map = dict(zip(users_df["full_name"], users_df["id"])) if not users_df.empty else {}
@@ -1345,37 +1671,42 @@ def render_tab_exec(conn):
             stages_config = [
                 {
                     "stage_key": "stage_f02",
-                    "title": "مرحلة الإخطار (IMP-IA-F02)",
-                    "subtitle": "يُصدر ويُعتمد قبل موعد المراجعة",
+                    "title": t("مرحلة الإخطار (IMP-IA-F02)"),
+                    "subtitle": t("يُصدر ويُعتمد قبل موعد المراجعة"),
                     "form_code": "IMP-IA-F02",
                     "sig_date": notif_date,
                     "slots": [
-                        {"role_key": "qa_manager", "role_label": "مدير توكيد الجودة", "auto_name": qa_manager},
-                        {"role_key": "auditee", "role_label": "المراجع عليه (مدير الإدارة)", "auto_name": auditee_name},
+                        {"role_key": "qa_manager", "role_label": t("مدير توكيد الجودة"), "auto_name": qa_manager},
+                        {"role_key": "auditee", "role_label": t("المراجع عليه (مدير الإدارة)"), "auto_name": auditee_name},
                     ]
                 },
                 {
                     "stage_key": "stage_f03",
-                    "title": "مرحلة قائمة المراجعة (IMP-IA-F03)",
-                    "subtitle": "تُعتمد بعد تنفيذ الـ Checklist",
+                    "title": t("مرحلة قائمة المراجعة (IMP-IA-F03)"),
+                    "subtitle": t("تُعتمد بعد تنفيذ الـ Checklist"),
                     "form_code": "IMP-IA-F03",
                     "sig_date": audit_date,
                     "slots": [
-                        {"role_key": "auditor", "role_label": "القائم بالمراجعة", "auto_name": lead_auditor_name},
+                        {"role_key": "auditor", "role_label": t("القائم بالمراجعة"), "auto_name": lead_auditor_name},
                     ]
                 },
                 {
                     "stage_key": "stage_f04",
-                    "title": "مرحلة التقرير النهائي (IMP-IA-F04)",
-                    "subtitle": "يُعتمد ختاماً بعد حصر النتائج وCAPA",
+                    "title": t("مرحلة التقرير النهائي (IMP-IA-F04)"),
+                    "subtitle": t("يُعتمد ختاماً بعد حصر النتائج وCAPA"),
                     "form_code": "IMP-IA-F04",
                     "sig_date": audit_date,
                     "slots": [
-                        {"role_key": "auditor", "role_label": "رئيس فريق المراجعة", "auto_name": lead_auditor_name},
-                        {"role_key": "auditee", "role_label": "المراجع عليه بالعلم", "auto_name": auditee_name},
+                        {"role_key": "auditor", "role_label": t("رئيس فريق المراجعة"), "auto_name": lead_auditor_name},
+                        {"role_key": "auditee", "role_label": t("المراجع عليه بالعلم"), "auto_name": auditee_name},
                     ]
                 },
             ]
+
+            is_dark_s = get_theme() == "dark"
+            stg_t_col = "#F8FAFC" if is_dark_s else "#0F172A"
+            stg_s_col = "#94A3B8" if is_dark_s else "#64748B"
+            stg_div_col = "#334155" if is_dark_s else "#DCE2EA"
 
             stage_cols = st.columns(3)
             for idx_s, stg in enumerate(stages_config):
@@ -1384,15 +1715,17 @@ def render_tab_exec(conn):
                         f_code = stg["form_code"]
                         stg_done = sum(1 for sl in stg["slots"] if (f_code, sl["role_key"]) in signed_pairs)
                         stg_tot = len(stg["slots"])
-                        badge_color = "#10B981" if stg_done == stg_tot else "#F59E0B"
+                        badge_bg = "#F0FDF4" if stg_done == stg_tot else "#FFFBEB"
+                        badge_bd = "#BBF7D0" if stg_done == stg_tot else "#FDE68A"
+                        badge_color = "#15803D" if stg_done == stg_tot else "#B45309"
 
                         safe_stg_title = html.escape(str(stg["title"]), quote=True)
                         safe_stg_sub = html.escape(str(stg["subtitle"]), quote=True)
-                        st.markdown(f"""<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-<span style="font-size:14.5px; font-weight:800; color:#FFFFFF;">{safe_stg_title}</span>
-<span style="background:rgba(255,255,255,0.08); color:{badge_color}; font-size:12px; font-weight:800; padding:2px 8px; border-radius:6px;">{stg_done} / {stg_tot}</span>
+                        st.markdown(f"""<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:8px;">
+<span style="font-size:14px; font-weight:700; color:{stg_t_col};">{safe_stg_title}</span>
+<span style="background:{badge_bg}; border:1px solid {badge_bd}; color:{badge_color}; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; white-space:nowrap;">{stg_done} / {stg_tot}</span>
 </div>
-<div style="font-size:12px; color:#94A3B8; margin-bottom:10px;">{safe_stg_sub}</div>""", unsafe_allow_html=True)
+<div style="font-size:12px; color:{stg_s_col}; margin-bottom:10px;">{safe_stg_sub}</div>""", unsafe_allow_html=True)
 
                         for sl in stg["slots"]:
                             r_key = sl["role_key"]
@@ -1403,18 +1736,19 @@ def render_tab_exec(conn):
                             role_ok, role_err_msg = _is_role_eligible_for_slot(curr_u, r_key, selected_factory, selected_dept)
                             active_matches_slot = _does_active_user_match_name(curr_u, p_name, signer_map)
 
-                            st.markdown('<div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 8px 0;"></div>', unsafe_allow_html=True)
+                            st.markdown(f'<div style="border-top: 1px solid {stg_div_col}; margin: 8px 0;"></div>', unsafe_allow_html=True)
                             if pair in signed_pairs:
                                 st.success(f"✅ **{sl['role_label']}**\n\n{signed_names_lookup[pair]}")
                             elif not role_ok:
-                                st.caption(f"🔒 **{sl['role_label']}**: `{p_name or 'غير محدد'}` — {role_err_msg}")
+                                st.caption(f"🔒 **{sl['role_label']}**: `{p_name or t('غير محدد')}` — {role_err_msg}")
                             elif not matched_uid:
-                                st.markdown(f"⏳ **{sl['role_label']}**: `{p_name or 'غير محدد'}`")
-                                st.warning("⚠️ الاسم غير مطابق لمسجل وحيد نشط في `users_sign`")
+                                st.markdown(f"⏳ **{sl['role_label']}**: `{p_name or t('غير محدد')}`")
+                                st.warning(t("⚠️ الاسم غير مطابق لمسجل وحيد نشط في `users_sign`"))
                             elif not active_matches_slot:
-                                st.caption(
-                                    f"🔒 **{sl['role_label']}**: `{p_name}` — يجب تسجيل الدخول بحساب ({p_name}) للتوقيع المباشر."
-                                )
+                                st.caption(t_fmt(
+                                    f"🔒 **{sl['role_label']}**: `{p_name}` — يجب تسجيل الدخول بحساب ({p_name}) للتوقيع المباشر.",
+                                    f"🔒 **{sl['role_label']}**: `{p_name}` — Must sign in as ({p_name}) for direct signature.",
+                                ))
                             else:
                                 st.markdown(f"⏳ **{sl['role_label']}**: `{p_name}`")
                                 c_pin, c_btn = st.columns([1.3, 1])
@@ -1422,12 +1756,12 @@ def render_tab_exec(conn):
                                     pin_in = st.text_input(
                                         "PIN",
                                         type="password",
-                                        placeholder="PIN الخاص بك",
+                                        placeholder=t("PIN الخاص بك"),
                                         label_visibility="collapsed",
                                         key=f"pin_{stg['stage_key']}_{r_key}_{unique_key}"
                                     )
                                 with c_btn:
-                                    if st.button("✍️ توقيع", key=f"btn_{stg['stage_key']}_{r_key}_{unique_key}", width="stretch"):
+                                    if st.button(t("✍️ توقيع"), key=f"btn_{stg['stage_key']}_{r_key}_{unique_key}", width="stretch"):
                                         is_valid, signer_info, err_msg = verify_pin_with_lockout(curr_u["id"], pin_in, conn=conn)
                                         if not is_valid:
                                             st.error(err_msg)
@@ -1457,19 +1791,19 @@ def render_tab_exec(conn):
                                                         sys_logger.warning(f"F02 email notification skipped: {mail_ex}")
                                                 st.session_state.pop(f"reset_flag_{unique_key}", None)
                                                 st.session_state.pop(f"fetched_map_{unique_key}", None)
+                                                _clear_chk_edit_state(unique_key)
                                                 st.rerun()
                                             except PermissionError as p_err:
                                                 st.error(str(p_err))
 
-            if has_permission("approve_plan") and not is_restricted:
-                with st.expander("⚡ أداة سريعة: إصدار واعتماد إخطارات المراجعة (IMP-IA-F02) لجميع إدارات الدورة المختارة دفعة واحدة"):
-                    st.caption("تُستخدم هذه الأداة في بداية الربع لتجهيز وحفظ ترويسات الإخطار وتوقيع مدير توكيد الجودة (من حسابه النشط فقط) على جميع الإدارات المجدولة.")
-                    b_c1, b_c2 = st.columns([1.5, 1])
+            if has_permission("approve_plan") and not is_dept_restricted:
+                with st.expander(t("أداة سريعة: إصدار واعتماد إخطارات المراجعة (IMP-IA-F02) لجميع إدارات الدورة المختارة دفعة واحدة"), icon=":material/bolt:"):
+                    st.caption(t("تُستخدم هذه الأداة في بداية الربع لتجهيز وحفظ ترويسات الإخطار وتوقيع مدير توكيد الجودة (من حسابه النشط فقط) على جميع الإدارات المجدولة."))
+                    b_c1, b_c2 = st.columns([1.5, 1], vertical_alignment="bottom")
                     with b_c1:
-                        qa_bulk_pin = st.text_input("أدخل الرمز السري (PIN) الخاص بك (لمدير توكيد الجودة):", type="password", key=f"bulk_f02_pin_{curr_plan_key}")
+                        qa_bulk_pin = st.text_input(t("أدخل الرمز السري (PIN) الخاص بك (لمدير توكيد الجودة):"), type="password", key=f"bulk_f02_pin_{curr_plan_key}")
                     with b_c2:
-                        st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
-                        bulk_f02_btn = st.button("⚡ اعتماد توقيع الجودة على كل إخطارات الدورة (F02)", width="stretch")
+                        bulk_f02_btn = st.button(t("اعتماد توقيع الجودة على كل إخطارات الدورة (F02)"), type="primary", width="stretch")
 
                     if bulk_f02_btn:
                         qa_role_ok, qa_role_err = _is_role_eligible_for_slot(curr_u, "qa_manager", selected_factory, selected_dept)
@@ -1549,21 +1883,20 @@ def render_tab_exec(conn):
                 if _is_role_eligible_for_slot(curr_u, rk, selected_factory, selected_dept)[0]
             ]
             if eligible_delegate_slots:
-                with st.expander("⚙️ توقيع تفويض / بديل لموضع منفرد (بالحساب النشط فقط)"):
-                    st.caption("يُسجَّل التوقيع حصرياً باسم المستخدم النشط المسجّل دخوله بعد التحقق من صلاحية دوره لنوع الموضع ورمز الـ PIN الخاص به.")
-                    ex_c1, ex_c2, ex_c3, ex_c4 = st.columns([2, 1.4, 1.1, 1])
+                with st.expander(t("توقيع تفويض / بديل لموضع منفرد (بالحساب النشط فقط)"), icon=":material/edit_note:"):
+                    st.caption(t("يُسجَّل التوقيع حصرياً باسم المستخدم النشط المسجّل دخوله بعد التحقق من صلاحية دوره لنوع الموضع ورمز الـ PIN الخاص به."))
+                    ex_c1, ex_c2, ex_c3, ex_c4 = st.columns([2, 1.4, 1.1, 1], vertical_alignment="bottom")
                     with ex_c1:
-                        chosen_pos_label = st.selectbox("اختر النموذج والموضع:", eligible_delegate_slots, key="ex_pos_lbl")
+                        chosen_pos_label = st.selectbox(t("اختر النموذج والموضع:"), eligible_delegate_slots, key="ex_pos_lbl")
                     with ex_c2:
-                        st.text_input("الموقّع (الحساب النشط):", value=u_fname, disabled=True, key="ex_active_signer_disp")
+                        st.text_input(t("الموقّع (الحساب النشط):"), value=u_fname, disabled=True, key="ex_active_signer_disp")
                     with ex_c3:
-                        entered_pin = st.text_input("PIN الخاص بك:", type="password", key="ex_signer_pin")
+                        entered_pin = st.text_input(t("PIN الخاص بك:"), type="password", key="ex_signer_pin")
                     with ex_c4:
-                        st.markdown('<div style="height: 26px;"></div>', unsafe_allow_html=True)
-                        ex_btn_clicked = st.button("✍️ توقيع بالإنابة", width="stretch", key="ex_sign_btn")
+                        ex_btn_clicked = st.button(t("توقيع بالإنابة"), width="stretch", key="ex_sign_btn")
                     delegation_reason = st.text_input(
-                        "سبب التفويض / التوقيع البديل (إلزامي عند التوقيع بديلاً عن الاسم المعين):",
-                        placeholder="مثال: تكليف بالإنابة أثناء إجازة المسؤول المعين",
+                        t("سبب التفويض / التوقيع البديل (إلزامي عند التوقيع بديلاً عن الاسم المعين):"),
+                        placeholder=t("مثال: تكليف بالإنابة أثناء إجازة المسؤول المعين"),
                         key=f"ex_del_reason_{unique_key}",
                     )
                     if ex_btn_clicked:
@@ -1596,35 +1929,56 @@ def render_tab_exec(conn):
                                     )
                                     st.session_state.pop(f"reset_flag_{unique_key}", None)
                                     st.session_state.pop(f"fetched_map_{unique_key}", None)
+                                    _clear_chk_edit_state(unique_key)
                                     st.success(f"✅ تم توقيع ({chosen_pos_label}) باسم **{signer_info['full_name']}**")
                                     st.rerun()
                                 except PermissionError as p_err:
                                     st.error(str(p_err))
 
         if not sigs_raw_df.empty:
-            with st.expander(f"📜 عرض سجل التوقيعات الإلكترونية المسجلة ({len(sigs_raw_df)} من {total_req_sigs})", expanded=is_closed_permanently):
+            with st.expander(t_fmt(
+                f"📜 عرض سجل التوقيعات الإلكترونية المسجلة ({len(sigs_raw_df)} من {total_req_sigs})",
+                f"📜 View Recorded Electronic Signatures ({len(sigs_raw_df)} of {total_req_sigs})",
+            ), expanded=is_closed_permanently):
                 disp_df = sigs_raw_df.copy()
-                disp_df["بصمة التحقق"] = disp_df["payload_hash"].apply(
+                col_hash = t("بصمة التحقق")
+                disp_df[col_hash] = disp_df["payload_hash"].apply(
                     lambda h: f"🔒 {str(h)[:12].upper()}" if str(h or "").strip() else "—"
                 )
-                sigs_display_df = disp_df[["form_code", "role_key", "signer_name", "signed_date", "signed_at", "بصمة التحقق"]].rename(columns={
-                    "form_code": "النموذج",
-                    "role_key": "الموضع",
-                    "signer_name": "المُوقّع",
-                    "signed_date": "تاريخ التوقيع",
-                    "signed_at": "وقت الاعتماد"
+                col_form = t("النموذج")
+                col_pos = t("الموضع")
+                col_signer = t("المُوقّع")
+                col_sdate = t("تاريخ التوقيع")
+                col_sat = t("وقت الاعتماد")
+                sigs_display_df = disp_df[["form_code", "role_key", "signer_name", "signed_date", "signed_at", col_hash]].rename(columns={
+                    "form_code": col_form,
+                    "role_key": col_pos,
+                    "signer_name": col_signer,
+                    "signed_date": col_sdate,
+                    "signed_at": col_sat,
                 })
-                st.dataframe(sigs_display_df, width="stretch", hide_index=True)
+                render_enterprise_html_table(
+                    sigs_display_df,
+                    [
+                        {"key": col_form, "label": col_form, "kind": "code", "align": "center"},
+                        {"key": col_pos, "label": col_pos, "kind": "code"},
+                        {"key": col_signer, "label": col_signer, "kind": "strong", "min_width": "150px"},
+                        {"key": col_sdate, "label": col_sdate, "kind": "date", "align": "center"},
+                        {"key": col_sat, "label": col_sat, "kind": "date", "align": "center"},
+                        {"key": col_hash, "label": col_hash, "kind": "hash", "align": "center"},
+                    ],
+                    aria_label=t("سجل التوقيعات الإلكترونية المسجلة"),
+                )
 
     # القسم 6: حفظ المسودة أو الإغلاق النهائي (مخصص لفريق المراجعة والجودة)
     if not is_closed_permanently and is_auditor_or_above:
-        with st.container(border=True):
+        with st.container(border=True, key="ent_card_exec_06"):
             _section_header("06", "حفظ المسودة (OPEN) أو الإغلاق النهائي للمراجعة (CLOSE)", "Final Commit & Auto-CAPA Sync")
             act_c1, act_c2 = st.columns(2)
             with act_c1:
-                save_open_btn = st.button("💾 حفظ كمسودة (OPEN) — للاستكمال لاحقاً", width="stretch")
+                save_open_btn = st.button(t("💾 حفظ كمسودة (OPEN) — للاستكمال لاحقاً"), width="stretch")
             with act_c2:
-                save_close_btn = st.button("🔒 إغلاق واعتماد نهائي (CLOSE) — وإغلاق الدورة في الخطة", type="primary", width="stretch")
+                save_close_btn = st.button(t("🔒 إغلاق واعتماد نهائي (CLOSE) — وإغلاق الدورة في الخطة"), type="primary", width="stretch")
 
             if save_open_btn or save_close_btn:
                 if check_audit_workflow_state(conn, unique_key) == "CLOSE" or not is_auditor_or_above:
@@ -1710,6 +2064,7 @@ def render_tab_exec(conn):
                     clear_db_cache()
                     st.session_state.pop(f"reset_flag_{unique_key}", None)
                     st.session_state.pop(f"fetched_map_{unique_key}", None)
+                    st.session_state.pop(f"chk_edits_{unique_key}", None)
 
                     act_code = "CLOSE_AUDIT" if target_wf_status == "CLOSE" else "SAVE_AUDIT_DRAFT"
                     log_system_event(
@@ -1731,7 +2086,7 @@ def render_tab_exec(conn):
                             except Exception as mail_ex:
                                 sys_logger.warning(f"CAPA close email notification skipped: {mail_ex}")
                         st.success(f"🔒 تم إغلاق المراجعة نهائياً (CLOSE) وحفظ ({saved_rows_count}) بند ومزامنة ({len(nc_items)}) إجراء CAPA وتجميد نسخة الوثائق!")
-                        st.balloons()
+                        _clear_chk_edit_state(unique_key)
                         st.rerun()
                     else:
                         st.success(f"💾 تم حفظ المسودة بحالة (OPEN) لعدد ({saved_rows_count}) بند ومزامنة ({len(nc_items)}) إجراء CAPA.")

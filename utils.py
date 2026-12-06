@@ -38,8 +38,8 @@ def make_plan_key(factory: str, year: int, quarter: str) -> str:
 
 def get_network_path(conn) -> str:
     row = conn.execute("SELECT cfg_value FROM app_config WHERE cfg_key = 'network_path'").fetchone()
-    path = row["cfg_value"] if row and row["cfg_value"] else DEFAULT_NETWORK_PATH
-    if not path.endswith("\\"):
+    path = str(row["cfg_value"] if row and row["cfg_value"] is not None else DEFAULT_NETWORK_PATH).strip()
+    if path and not path.endswith("\\"):
         path += "\\"
     return path
 
@@ -108,7 +108,34 @@ def img_to_base64(rel_or_abs_path: str) -> str:
     return ""
 
 
+_FONT_CSS_CACHE = None
+_VENDOR_BUNDLE_CACHE = None
+_CODE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _resolve_assets_subdir(sub: str) -> str:
+    cand_code = os.path.join(_CODE_DIR, "assets", sub)
+    if os.path.isdir(cand_code):
+        return cand_code
+    return os.path.join(BASE_DIR, "assets", sub)
+
+
 def get_local_font_css() -> str:
+    global _FONT_CSS_CACHE
+    if _FONT_CSS_CACHE is not None:
+        return _FONT_CSS_CACHE
+
+    fonts_dir = _resolve_assets_subdir("fonts")
+    inlined_path = os.path.join(fonts_dir, "fonts_inlined.css")
+    if os.path.isfile(inlined_path):
+        try:
+            with open(inlined_path, "r", encoding="utf-8") as f:
+                _FONT_CSS_CACHE = f.read()
+                return _FONT_CSS_CACHE
+            # fallback if empty
+        except Exception:
+            pass
+
     font_candidates = [
         ("Cairo-Regular.ttf", 400, "truetype"),
         ("Cairo-Regular.woff2", 400, "woff2"),
@@ -119,7 +146,6 @@ def get_local_font_css() -> str:
         ("Cairo-ExtraBold.ttf", 800, "truetype"),
         ("Cairo-ExtraBold.woff2", 800, "woff2"),
     ]
-    fonts_dir = os.path.join(BASE_DIR, "assets", "fonts")
     rules = []
     for fname, weight, fmt in font_candidates:
         fpath = os.path.join(fonts_dir, fname)
@@ -139,7 +165,37 @@ def get_local_font_css() -> str:
                 """)
             except Exception:
                 pass
-    return "\n".join(rules)
+    _FONT_CSS_CACHE = "\n".join(rules)
+    return _FONT_CSS_CACHE
+
+
+def get_offline_vendor_bundle() -> dict[str, str]:
+    """قراءة حزمة Tailwind و Chart.js و FontAwesome والخطوط محلياً للعمل بدون إنترنت 100%."""
+    global _VENDOR_BUNDLE_CACHE
+    if _VENDOR_BUNDLE_CACHE is not None:
+        return _VENDOR_BUNDLE_CACHE
+
+    vendor_dir = _resolve_assets_subdir("vendor")
+    bundle = {
+        "tailwindcss_js": "",
+        "chart_js": "",
+        "fontawesome_css": "",
+        "fonts_css": get_local_font_css(),
+    }
+    file_map = {
+        "tailwindcss_js": os.path.join(vendor_dir, "tailwindcss.js"),
+        "chart_js": os.path.join(vendor_dir, "chart.umd.min.js"),
+        "fontawesome_css": os.path.join(vendor_dir, "fontawesome.all.min.css"),
+    }
+    for key, fpath in file_map.items():
+        if os.path.isfile(fpath):
+            try:
+                with open(fpath, "r", encoding="utf-8") as f:
+                    bundle[key] = f.read()
+            except Exception:
+                pass
+    _VENDOR_BUNDLE_CACHE = bundle
+    return bundle
 
 
 def compute_audit_payload_hash(header: dict, docs: list = None, archive_rows: list = None, form_code: str = "") -> str:

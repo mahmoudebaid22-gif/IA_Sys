@@ -3,10 +3,11 @@ chcp 65001 > nul
 title Install Factory Audit System as Windows Service (NSSM)
 
 set SERVICE_NAME=FactoryAuditQMS
-set APP_DIR=E:\AuditSystem
+set "APP_DIR=%~dp0"
+if "%APP_DIR:~-1%"=="\" set "APP_DIR=%APP_DIR:~0,-1%"
 
-:: مسار بايثون المحمول داخل مجلد المشروع (تأكد من اسم المجلد الفرعي داخل WPy64-313180)
-set PYTHON_EXE=%APP_DIR%\WPy64-313180\python\python.exe
+:: مسار بايثون المحمول داخل مجلد المشروع
+set "PYTHON_EXE=%APP_DIR%\WPy64-313180\python\python.exe"
 
 if not exist "%PYTHON_EXE%" (
     echo [ERROR] لم يتم العثور على ملف python.exe في المسار: %PYTHON_EXE%

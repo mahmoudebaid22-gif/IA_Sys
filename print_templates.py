@@ -2,6 +2,7 @@ import os
 import json
 import html
 from datetime import datetime
+from database import get_org_profile
 from utils import (
     clean_text,
     img_to_base64,
@@ -282,56 +283,75 @@ def build_header_html(
     doc_date: str = "",
     page_info: str = "Page 1 of 1",
     is_plan: bool = False,
+    org_profile: dict | None = None,
 ) -> str:
-    packline_b64 = _resolve_logo_b64("packline.png")
-    first_b64 = _resolve_logo_b64("first.png")
+    prof = org_profile if org_profile is not None else get_org_profile()
+    logo1_path = str(prof.get("org_logo1_path") or "").strip()
+    logo2_path = str(prof.get("org_logo2_path") or "").strip()
+    c1_ar = str(prof.get("org_company1_ar") or prof.get("org_name_ar") or "").strip()
+    c1_en = str(prof.get("org_company1_en") or prof.get("org_name_en") or "").strip()
+    c2_ar = str(prof.get("org_company2_ar") or "").strip()
+    c2_en = str(prof.get("org_company2_en") or "").strip()
+    ims_title = str(prof.get("org_ims_title_ar") or "النظام الإداري المتكامل (IMS)").strip()
+    issue_rev = str(prof.get("form_issue_rev") or "Issue: 1 / Rev.: 0").strip()
 
-    packline_tag = (
-        f'<img src="{packline_b64}" class="logo-img" alt="Pack Line">'
-        if packline_b64
-        else '<div style="font-size:13pt;font-weight:900;color:#1b365d;">PACK LINE</div>'
+    logo1_b64 = _resolve_logo_b64(logo1_path) if logo1_path else ""
+    logo2_b64 = _resolve_logo_b64(logo2_path) if logo2_path else ""
+
+    logo1_tag = (
+        f'<img src="{logo1_b64}" class="logo-img" alt="{_esc(c1_en or c1_ar or "Logo")}">'
+        if logo1_b64
+        else f'<div style="font-size:12pt;font-weight:900;color:#1b365d;">{_esc(c1_en or c1_ar or "QMS")}</div>'
     )
-    first_tag = (
-        f'<img src="{first_b64}" class="logo-img" alt="First">'
-        if first_b64
-        else '<div style="font-size:13pt;font-weight:900;color:#8b1e24;">FIRST</div>'
+    logo2_tag = (
+        f'<img src="{logo2_b64}" class="logo-img" alt="{_esc(c2_en or c2_ar or "Logo 2")}">'
+        if logo2_b64
+        else f'<div style="font-size:12pt;font-weight:900;color:#8b1e24;">{_esc(c2_en or c2_ar)}</div>'
     )
 
     safe_title = _esc(form_title)
     safe_code = _esc(doc_code)
     safe_date = _esc(doc_date)
     safe_page = _esc(page_info)
+    has_dual = bool(c2_ar)
 
     if is_plan:
+        right_company_block = (
+            f"""
+                        <tr>
+                            <td colspan="2" style="border-top: none; border-left: none; border-right: none; padding: 4px;">
+                                {logo2_tag}
+                                <div class="company-name-ar" style="font-size: 8.8pt;">{_esc(c2_ar)}</div>
+                                <div class="company-name-en" style="font-size: 7.2pt;">{_esc(c2_en)}</div>
+                            </td>
+                        </tr>
+            """
+            if has_dual
+            else ""
+        )
         return f"""
         <table class="doc-header-table">
             <tr>
                 <td style="width: 28%;">
-                    {packline_tag}
-                    <div class="company-name-ar">شركة باك لاين للتنمية الصناعية ش.م.م</div>
-                    <div class="company-name-en">Pack Line Co. For Industrial Development S.A.E</div>
+                    {logo1_tag}
+                    <div class="company-name-ar">{_esc(c1_ar)}</div>
+                    <div class="company-name-en">{_esc(c1_en)}</div>
                 </td>
                 <td style="width: 44%;">
-                    <div style="font-size: 10pt; font-weight: 700; color: #1b365d;">النظام الإداري المتكامل (IMS)</div>
+                    <div style="font-size: 10pt; font-weight: 700; color: #1b365d;">{_esc(ims_title)}</div>
                     <div class="form-main-title">{safe_title}</div>
                     <div style="font-size: 9.5pt; font-weight: 700;">كود النموذج: <span dir="ltr">{safe_code}</span></div>
                 </td>
                 <td style="width: 28%; padding: 0;">
                     <table style="margin: 0; border: none; width: 100%;">
-                        <tr>
-                            <td colspan="2" style="border-top: none; border-left: none; border-right: none; padding: 4px;">
-                                {first_tag}
-                                <div class="company-name-ar" style="font-size: 8.8pt;">شركة فيرست للتنمية الصناعية ش.م.م</div>
-                                <div class="company-name-en" style="font-size: 7.2pt;">First Co. For Industrial Development S.A.E</div>
-                            </td>
-                        </tr>
+                        {right_company_block}
                         <tr>
                             <td class="bg-gray bold" style="border-right: none; font-size: 8.5pt; width: 50%;">كود الوثيقة</td>
                             <td style="border-left: none; font-size: 8.5pt; font-weight: 700;" dir="ltr">{safe_code}</td>
                         </tr>
                         <tr>
                             <td class="bg-gray bold" style="border-right: none; font-size: 8.5pt;">الإصدار / المراجعة</td>
-                            <td style="border-left: none; font-size: 8.5pt; font-weight: 700;" dir="ltr">Issue: 1 / Rev.: 0</td>
+                            <td style="border-left: none; font-size: 8.5pt; font-weight: 700;" dir="ltr">{_esc(issue_rev)}</td>
                         </tr>
                         <tr>
                             <td class="bg-gray bold" style="border-right: none; font-size: 8.5pt;">تاريخ الإصدار</td>
@@ -347,21 +367,42 @@ def build_header_html(
         </table>
         """
 
+    if has_dual:
+        return f"""
+        <table class="doc-header-table">
+            <tr>
+                <td style="width: 30%;">
+                    {logo1_tag}
+                    <div class="company-name-ar">{_esc(c1_ar)}</div>
+                    <div class="company-name-en">{_esc(c1_en)}</div>
+                </td>
+                <td style="width: 40%;">
+                    <div class="form-main-title">{safe_title}</div>
+                </td>
+                <td style="width: 30%;">
+                    {logo2_tag}
+                    <div class="company-name-ar">{_esc(c2_ar)}</div>
+                    <div class="company-name-en">{_esc(c2_en)}</div>
+                </td>
+            </tr>
+        </table>
+        """
+
     return f"""
     <table class="doc-header-table">
         <tr>
             <td style="width: 30%;">
-                {packline_tag}
-                <div class="company-name-ar">شركة باك لاين للتنمية الصناعية ش.م.م</div>
-                <div class="company-name-en">Pack Line Co. For Industrial Development S.A.E</div>
+                {logo1_tag}
+                <div class="company-name-ar">{_esc(c1_ar)}</div>
+                <div class="company-name-en">{_esc(c1_en)}</div>
             </td>
-            <td style="width: 40%;">
+            <td style="width: 46%;">
+                <div style="font-size: 9.5pt; font-weight: 700; color: #1b365d;">{_esc(ims_title)}</div>
                 <div class="form-main-title">{safe_title}</div>
             </td>
-            <td style="width: 30%;">
-                {first_tag}
-                <div class="company-name-ar">شركة فيرست للتنمية الصناعية ش.م.م</div>
-                <div class="company-name-en">First Co. For Industrial Development S.A.E</div>
+            <td style="width: 24%;">
+                <div style="font-size: 8.8pt; font-weight: 700;" dir="ltr">{safe_code or _esc(prof.get('org_standard_label', 'ISO 9001 / 19011'))}</div>
+                <div style="font-size: 8.2pt; color: #475569; margin-top: 3px;" dir="ltr">{_esc(issue_rev)}</div>
             </td>
         </tr>
     </table>
@@ -430,12 +471,18 @@ def render_schedule_matrix_html(
     if not rows_html:
         rows_html = "<tr><td colspan='9'>لا توجد بيانات مسجلة في خطة توزيع المراجعين لهذه الدورة.</td></tr>"
 
+    org_prof = get_org_profile()
+    f01_code = str(org_prof.get("form_code_f01") or "IMS-IA-PLAN")
+    f_issue_rev = str(org_prof.get("form_issue_rev") or "Issue: 1 / Rev.: 0")
+    unit_lbl = str(org_prof.get("org_unit_label_ar") or "المصنع / الموقع")
+
     header_html = build_header_html(
         "قائمة توزيع المراجعين الداخليين على الجهات المراجع عليها",
-        "IMS-IA-PLAN",
-        "15/08/2020",
+        f01_code,
+        format_date_ar(datetime.now().date()),
         "Page 1 of 1",
         is_plan=True,
+        org_profile=org_prof,
     )
 
     safe_factory = _esc(factory_label)
@@ -445,7 +492,7 @@ def render_schedule_matrix_html(
     if safe_factory or safe_cycle:
         sub_bar = f"""
         <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 10.5pt; font-weight: 700;">
-            <span>المصنع / الموقع: {safe_factory}</span>
+            <span>{_esc(unit_lbl)}: {safe_factory}</span>
             <span>نطاق الخطة: {safe_cycle}</span>
         </div>
         """
@@ -507,8 +554,8 @@ def render_schedule_matrix_html(
             </table>
 
             <div class="doc-footer" style="font-size: 8.2pt; direction: ltr;">
-                <span>Issue date: Saturday, August 15, 2020 | Issue # 1/Rev. # 0</span>
-                <span>Prepared by: Corporate Quality Assurance Team</span>
+                <span>{_esc(f01_code)} | {_esc(f_issue_rev)}</span>
+                <span>Prepared by: Quality Assurance Team</span>
                 <span>Page 1 of 1</span>
             </div>
         </div>
@@ -771,7 +818,7 @@ def render_form_f02_html(header: dict, docs: list) -> str:
             </table>
 
             <div class="doc-footer">
-                <span dir="ltr">IMP-IA-F02 | Issue/Rev.: 1/0</span>
+                <span dir="ltr">{_esc(get_org_profile().get('form_code_f02', 'IMP-IA-F02'))} | {_esc(get_org_profile().get('form_issue_rev', 'Issue: 1 / Rev.: 0'))}</span>
                 <span>{integrity_badge}</span>
                 <span dir="ltr">Page 1 of 1</span>
             </div>
@@ -904,7 +951,7 @@ def render_form_f03_html(header: dict, docs: list, archive_rows: list) -> str:
                 {docs_table_html}
 
                 <div class="doc-footer">
-                    <span dir="ltr">IMP-IA-F03 | Issue/Rev.: 1/0</span>
+                    <span dir="ltr">{_esc(get_org_profile().get('form_code_f03', 'IMP-IA-F03'))} | {_esc(get_org_profile().get('form_issue_rev', 'Issue: 1 / Rev.: 0'))}</span>
                     <span>{integrity_badge}</span>
                     <span dir="ltr">Section 1: Documents</span>
                 </div>
@@ -953,7 +1000,7 @@ def render_form_f03_html(header: dict, docs: list, archive_rows: list) -> str:
             </table>
 
             <div class="doc-footer">
-                <span dir="ltr">IMP-IA-F03 | Issue/Rev.: 1/0</span>
+                <span dir="ltr">{_esc(get_org_profile().get('form_code_f03', 'IMP-IA-F03'))} | {_esc(get_org_profile().get('form_issue_rev', 'Issue: 1 / Rev.: 0'))}</span>
                 <span>{integrity_badge}</span>
                 <span dir="ltr">Checklist End</span>
             </div>
@@ -1259,7 +1306,7 @@ def render_form_f04_html(header: dict, docs: list, archive_rows: list) -> str:
             </table>
 
             <div class="doc-footer">
-                <span dir="ltr">IMP-IA-F04 | Issue/Rev.: 1/0</span>
+                <span dir="ltr">{_esc(get_org_profile().get('form_code_f04', 'IMP-IA-F04'))} | {_esc(get_org_profile().get('form_issue_rev', 'Issue: 1 / Rev.: 0'))}</span>
                 <span>{integrity_badge}</span>
                 <span dir="ltr">Page 1 of 1</span>
             </div>
@@ -1425,9 +1472,9 @@ def render_auditor_dossier_html(auditor: dict, certs: list, audits_history: list
             </table>
 
             <div class="doc-footer">
-                <span dir="ltr">ISO 19011 Clause 7.2 • Auditor Qualification Record</span>
+                <span dir="ltr">{_esc(get_org_profile().get('org_standard_label', 'ISO 19011'))} • Auditor Qualification Record</span>
                 <span>تاريخ الطباعة: {_esc(format_date_ar(datetime.now().date()))}</span>
-                <span dir="ltr">Pack Line &amp; First QMS</span>
+                <span dir="ltr">{_esc(get_org_profile().get('org_name_en', 'Enterprise QMS'))}</span>
             </div>
         </div>
     </body>
