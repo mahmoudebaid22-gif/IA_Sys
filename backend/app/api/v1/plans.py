@@ -4,8 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, record_audit_event, require_permission
-from backend.app.core.permissions import scope_allows
+from backend.app.api.deps import (
+    AuthenticatedUser,
+    assert_in_scope,
+    get_db,
+    record_audit_event,
+    require_permission,
+    user_in_scope,
+)
 from backend.app.models.entities import AuditPlan, Factory
 from backend.app.schemas.common import AuditPlanCreate, AuditPlanOut
 
@@ -21,11 +27,8 @@ def list_audit_plans(
     return [
         p
         for p in rows
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=p.organization_id,
             target_factory_id=p.factory_id,
         )

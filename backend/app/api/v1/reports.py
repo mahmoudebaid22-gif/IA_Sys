@@ -7,8 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, require_permission
-from backend.app.core.permissions import scope_allows
+from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, require_permission, user_in_scope
 from backend.app.models.entities import (
     Audit,
     AuditPlan,
@@ -31,7 +30,32 @@ class ExecutiveKpisOut(BaseModel):
     total_capas: int
     open_capas: int
     closed_capas: int
+    cancelled_capas: int = 0
     audit_completion_pct: float
+    capa_closure_pct: float = 0.0
+
+
+class FactorySummaryOut(BaseModel):
+    factory_id: int
+    factory_code: str
+    factory_name: str
+    total_audits: int
+    closed_audits: int
+    open_capas: int
+    closed_capas: int
+
+
+class ManagementReviewOut(BaseModel):
+    kpis: ExecutiveKpisOut
+    by_factory: list[FactorySummaryOut]
+
+
+def _csv_safe(value: object) -> str:
+    """Prevent Excel CSV formula injection while preserving Arabic/Unicode text."""
+    text = str(value if value is not None else "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
 
 
 @router.get("/kpis", response_model=ExecutiveKpisOut)
@@ -43,11 +67,8 @@ def get_executive_kpis(
     plans = [
         p
         for p in db.execute(select(AuditPlan).where(AuditPlan.organization_id == current_user.organization_id)).scalars().all()
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=p.organization_id,
             target_factory_id=p.factory_id,
         )
@@ -55,11 +76,8 @@ def get_executive_kpis(
     audits = [
         a
         for a in db.execute(select(Audit).where(Audit.organization_id == current_user.organization_id)).scalars().all()
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=a.organization_id,
             target_factory_id=a.factory_id,
             target_department_id=a.department_id,
@@ -68,11 +86,8 @@ def get_executive_kpis(
     capas = [
         c
         for c in db.execute(select(CapaAction).where(CapaAction.organization_id == current_user.organization_id)).scalars().all()
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=c.organization_id,
             target_factory_id=c.factory_id,
             target_department_id=c.department_id,
@@ -82,7 +97,11 @@ def get_executive_kpis(
     total_audits = len(audits)
     closed_audits = sum(1 for a in audits if a.status == "CLOSED")
     closed_capas = sum(1 for c in capas if c.status == "CLOSED")
+    cancelled_capas = sum(1 for c in capas if c.status == "CANCELLED")
+    active_capas = len(capas) - cancelled_capas
+    open_capas = active_capas - closed_capas
     completion_pct = round((closed_audits / total_audits) * 100.0, 1) if total_audits > 0 else 0.0
+    capa_closure_pct = round((closed_capas / active_capas) * 100.0, 1) if active_capas > 0 else 0.0
 
     return ExecutiveKpisOut(
         total_plans=len(plans),
@@ -91,15 +110,124 @@ def get_executive_kpis(
         closed_audits=closed_audits,
         open_audits=total_audits - closed_audits,
         total_capas=len(capas),
-        open_capas=len(capas) - closed_capas,
+        open_capas=open_capas,
         closed_capas=closed_capas,
+        cancelled_capas=cancelled_capas,
         audit_completion_pct=completion_pct,
+        capa_closure_pct=capa_closure_pct,
     )
+
+
+@router.get("/management-review", response_model=ManagementReviewOut)
+def get_management_review(
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    """ISO 9001 Clause 9.3 Management Review Pack — strictly scoped per organization/factory/department."""
+    kpis = get_executive_kpis(current_user=current_user, db=db)
+    factories = [
+        f
+        for f in db.execute(
+            select(Factory).where(Factory.organization_id == current_user.organization_id).order_by(Factory.id.asc())
+        )
+        .scalars()
+        .all()
+        if user_in_scope(current_user, target_org_id=f.organization_id, target_factory_id=f.id)
+    ]
+    audits = [
+        a
+        for a in db.execute(select(Audit).where(Audit.organization_id == current_user.organization_id)).scalars().all()
+        if user_in_scope(
+            current_user,
+            target_org_id=a.organization_id,
+            target_factory_id=a.factory_id,
+            target_department_id=a.department_id,
+        )
+    ]
+    capas = [
+        c
+        for c in db.execute(select(CapaAction).where(CapaAction.organization_id == current_user.organization_id)).scalars().all()
+        if user_in_scope(
+            current_user,
+            target_org_id=c.organization_id,
+            target_factory_id=c.factory_id,
+            target_department_id=c.department_id,
+        )
+    ]
+
+    by_factory: list[FactorySummaryOut] = []
+    for f in factories:
+        f_audits = [a for a in audits if a.factory_id == f.id]
+        f_capas = [c for c in capas if c.factory_id == f.id and c.status != "CANCELLED"]
+        by_factory.append(
+            FactorySummaryOut(
+                factory_id=f.id,
+                factory_code=f.code,
+                factory_name=f.name,
+                total_audits=len(f_audits),
+                closed_audits=sum(1 for a in f_audits if a.status == "CLOSED"),
+                open_capas=sum(1 for c in f_capas if c.status != "CLOSED"),
+                closed_capas=sum(1 for c in f_capas if c.status == "CLOSED"),
+            )
+        )
+    return ManagementReviewOut(kpis=kpis, by_factory=by_factory)
+
+
+@router.get("/management-review/print")
+def print_management_review_a4(
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    """Server-rendered, XSS-escaped Arabic/RTL A4 Management Review Summary (ISO 9001 Clause 9.3)."""
+    pack = get_management_review(current_user=current_user, db=db)
+    esc = lambda v: html.escape(str(v or ""), quote=True)
+    fac_rows = "".join(
+        f"<tr><td>{esc(f.factory_code)}</td><td>{esc(f.factory_name)}</td><td>{f.total_audits}</td><td>{f.closed_audits}</td><td>{f.open_capas}</td><td>{f.closed_capas}</td></tr>"
+        for f in pack.by_factory
+    ) or "<tr><td colspan='6'>لا توجد مصانع ضمن النطاق / No factories in scope</td></tr>"
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<title>تقرير مراجعة الإدارة — Management Review Pack</title>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; }}
+  .hdr {{ border-bottom: 3px solid #183b63; padding-bottom: 10px; margin-bottom: 16px; }}
+  .hdr h1 {{ margin: 0; font-size: 18px; color: #183b63; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 10px 0 18px 0; font-size: 13px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; }}
+  th {{ background: #f1f5f9; color: #183b63; }}
+  @media print {{ .no-print {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:12px;">
+    <button onclick="window.print()" style="padding:8px 16px;background:#183b63;color:#fff;border:none;border-radius:6px;cursor:pointer;">طباعة / حفظ PDF (A4)</button>
+  </div>
+  <div class="hdr">
+    <h1>باقة مراجعة الإدارة — ISO 9001 (بند 9.3)</h1>
+    <div>نطاق التقرير: <strong>{esc(current_user.display_name)} ({esc(current_user.role_key)})</strong></div>
+  </div>
+  <h2>1. المؤشرات التنفيذية المجمّعة (KPIs)</h2>
+  <table>
+    <thead><tr><th>إجمالي الخطط</th><th>المعتمدة</th><th>المراجعات</th><th>المغلقة</th><th>نسبة إنجاز المراجعات</th><th>CAPA مفتوحة</th><th>CAPA مغلقة</th><th>نسبة إغلاق CAPA</th></tr></thead>
+    <tbody><tr><td>{pack.kpis.total_plans}</td><td>{pack.kpis.approved_plans}</td><td>{pack.kpis.total_audits}</td><td>{pack.kpis.closed_audits}</td><td>{pack.kpis.audit_completion_pct}%</td><td>{pack.kpis.open_capas}</td><td>{pack.kpis.closed_capas}</td><td>{pack.kpis.capa_closure_pct}%</td></tr></tbody>
+  </table>
+  <h2>2. التفصيل حسب المصنع / الموقع</h2>
+  <table>
+    <thead><tr><th>الكود</th><th>المصنع</th><th>إجمالي المراجعات</th><th>المغلقة</th><th>CAPA مفتوحة</th><th>CAPA مغلقة</th></tr></thead>
+    <tbody>{fac_rows}</tbody>
+  </table>
+</body>
+</html>"""
+    return Response(content=html_doc.encode("utf-8"), media_type="text/html; charset=utf-8")
 
 
 @router.get("/audits-export.csv")
 def export_audits_csv(
-    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    current_user: AuthenticatedUser = Depends(require_permission("data.export")),
     db: Session = Depends(get_db),
 ):
     """Export scoped audits as UTF-8-BOM CSV (Excel Arabic-safe, zero out-of-scope rows)."""
@@ -110,11 +238,8 @@ def export_audits_csv(
         )
         .scalars()
         .all()
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=a.organization_id,
             target_factory_id=a.factory_id,
             target_department_id=a.department_id,
@@ -125,7 +250,15 @@ def export_audits_csv(
     writer = csv.writer(buf)
     writer.writerow(["audit_id", "audit_number", "factory_id", "department_id", "status", "version", "summary_notes"])
     for a in audits:
-        writer.writerow([a.id, a.audit_number, a.factory_id, a.department_id, a.status, a.version, a.summary_notes])
+        writer.writerow([
+            a.id,
+            _csv_safe(a.audit_number),
+            a.factory_id,
+            a.department_id,
+            _csv_safe(a.status),
+            a.version,
+            _csv_safe(a.summary_notes),
+        ])
 
     csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
     return Response(

@@ -136,7 +136,7 @@ class CapaCreate(BaseModel):
 class CapaUpdate(BaseModel):
     root_cause: str | None = None
     corrective_action: str | None = None
-    status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|CLOSED)$")
+    status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|CLOSED|CANCELLED)$")
 
 
 class CapaOut(BaseModel):
@@ -165,6 +165,22 @@ class AuditEventOut(BaseModel):
     entity_id: str
     details_json: str
     occurred_at: datetime
+
+
+class OutboxItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    event_type: str
+    recipient_email: str
+    subject: str
+    idempotency_key: str
+    status: str
+    attempts: int
+    last_error: str
+    created_at: datetime
+    sent_at: datetime | None = None
 
 
 class ChecklistItemCreate(BaseModel):
@@ -242,5 +258,40 @@ class AuditReopenRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 
 
+class AuditReopenLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    audit_id: int
+    reopened_by_user_id: int
+    reason: str
+    previous_version: int
+    reopened_at: datetime
+
+
 class LogoutResponse(BaseModel):
     status: str = "revoked"
+
+
+class ScopeAssignmentIn(BaseModel):
+    factory_id: int | None = None
+    department_id: int | None = None
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=2, max_length=120)
+    display_name: str = Field(min_length=1, max_length=200)
+    email: str = Field(default="", max_length=200)
+    role_key: str = Field(pattern=r"^(admin|quality_manager|auditor|auditee|viewer)$")
+    scope_mode: str = Field(pattern=r"^(all|factories|factory_dept)$")
+    password: str = Field(min_length=8, max_length=200)
+    scopes: list[ScopeAssignmentIn] = []
+
+
+class UserUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    email: str | None = Field(default=None, max_length=200)
+    role_key: str | None = Field(default=None, pattern=r"^(admin|quality_manager|auditor|auditee|viewer)$")
+    scope_mode: str | None = Field(default=None, pattern=r"^(all|factories|factory_dept)$")
+    is_active: bool | None = None
+    scopes: list[ScopeAssignmentIn] | None = None

@@ -5,8 +5,9 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
+from backend.app.db.session import Base
 from backend.app.services.storage import LocalFilesystemStorage, get_storage_adapter
 from scripts.migrate_sqlite_to_backend import run_migration
 
@@ -24,8 +25,17 @@ def _login(client, org_id: int, username: str, password: str) -> dict[str, str]:
 
 
 def test_alembic_upgrade_downgrade_roundtrip(monkeypatch, tmp_path):
-    db_file = tmp_path / "alembic_test.db"
-    db_url = f"sqlite:///{db_file.as_posix()}"
+    test_pg_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if test_pg_url:
+        db_url = test_pg_url
+        prep_eng = create_engine(db_url, future=True)
+        Base.metadata.drop_all(bind=prep_eng)
+        with prep_eng.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+        prep_eng.dispose()
+    else:
+        db_file = tmp_path / "alembic_test.db"
+        db_url = f"sqlite:///{db_file.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", db_url)
 
     repo_root = Path(__file__).resolve().parents[2]

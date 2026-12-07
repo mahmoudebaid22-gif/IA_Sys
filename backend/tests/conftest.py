@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -5,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.api.deps import get_db
+from backend.app.core.rate_limit import login_rate_limiter
 from backend.app.core.security import hash_secret
 from backend.app.db.session import Base
 from backend.app.main import create_app
@@ -13,14 +16,21 @@ from backend.app.models.entities import Department, Factory, Organization, User,
 
 @pytest.fixture()
 def api_ctx():
-    """Isolated in-memory synthetic database and FastAPI TestClient."""
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-        future=True,
-    )
-    Base.metadata.create_all(bind=engine)
+    """Isolated synthetic database (PostgreSQL when TEST_DATABASE_URL is set, else SQLite in-memory)."""
+    login_rate_limiter.reset()
+    test_db_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if test_db_url:
+        engine = create_engine(test_db_url, future=True, pool_pre_ping=True)
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+    else:
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+            future=True,
+        )
+        Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
     db = TestingSession()
@@ -109,4 +119,8 @@ def api_ctx():
 
     app.dependency_overrides[get_db] = _override_get_db
     client = TestClient(app)
-    return {"client": client, "ids": ids, "session_factory": TestingSession}
+    try:
+        yield {"client": client, "ids": ids, "session_factory": TestingSession}
+    finally:
+        client.close()
+        engine.dispose()

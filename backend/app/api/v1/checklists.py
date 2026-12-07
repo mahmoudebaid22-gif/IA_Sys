@@ -2,8 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, record_audit_event, require_permission
-from backend.app.core.permissions import scope_allows
+from backend.app.api.deps import (
+    AuthenticatedUser,
+    assert_in_scope,
+    get_db,
+    record_audit_event,
+    require_permission,
+    user_in_scope,
+)
 from backend.app.models.entities import Audit, AuditResponse, ChecklistItem, ChecklistTemplate, Department
 from backend.app.schemas.common import (
     AuditResponseOut,
@@ -11,6 +17,7 @@ from backend.app.schemas.common import (
     ChecklistTemplateCreate,
     ChecklistTemplateOut,
 )
+from backend.app.services.audit_workflow import assert_audit_mutable, validate_transition
 
 router = APIRouter(tags=["checklists"])
 
@@ -30,11 +37,8 @@ def list_templates(
     return [
         t
         for t in rows
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=t.organization_id,
             target_factory_id=t.factory_id,
             target_department_id=t.department_id,
@@ -129,8 +133,10 @@ def upsert_audit_response(
         target_factory_id=audit.factory_id,
         target_department_id=audit.department_id,
     )
-    if audit.status == "CLOSED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Closed audit responses are frozen.")
+    assert_audit_mutable(db, audit)
+    if audit.status == "DRAFT":
+        validate_transition(audit.status, "IN_PROGRESS")
+        audit.status = "IN_PROGRESS"
 
     item = db.get(ChecklistItem, payload.checklist_item_id)
     if item is None:

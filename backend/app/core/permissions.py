@@ -6,6 +6,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "admin": {
         "org.view",
         "org.manage",
+        "user.manage",
         "plan.view",
         "plan.edit",
         "plan.approve",
@@ -19,6 +20,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.verify",
         "file.upload",
         "file.download",
+        "data.export",
         "audit_log.view",
     },
     "quality_manager": {
@@ -35,6 +37,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.verify",
         "file.upload",
         "file.download",
+        "data.export",
     },
     "auditor": {
         "org.view",
@@ -47,6 +50,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.verify",
         "file.upload",
         "file.download",
+        "data.export",
     },
     "auditee": {
         "org.view",
@@ -57,6 +61,13 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.manage",
         "file.upload",
         "file.download",
+        "data.export",
+    },
+    "viewer": {
+        "org.view",
+        "plan.view",
+        "audit.view",
+        "capa.view",
     },
 }
 
@@ -75,13 +86,16 @@ def scope_allows(
     target_org_id: int,
     target_factory_id: int | None = None,
     target_department_id: int | None = None,
+    allowed_scope_pairs: Iterable[tuple[int | None, int | None]] | None = None,
+    require_department_for_factory_dept: bool = False,
 ) -> bool:
     """
     Fail-closed scope check:
     1. Cross-organization access is always denied.
     2. scope_mode == 'all' allows all factories/departments within the same organization.
     3. scope_mode == 'factories' requires non-empty allowed_factory_ids and exact match.
-    4. scope_mode == 'factory_dept' requires non-empty factory AND department match.
+    4. scope_mode == 'factory_dept' requires non-empty valid (factory_id, department_id) pairs
+       and prevents cross-product leaks between factories and departments.
     5. Any unknown/empty scope mode denies by default.
     """
     if int(user_org_id) != int(target_org_id):
@@ -100,11 +114,23 @@ def scope_allows(
         return int(target_factory_id) in fac_set
 
     if mode == "factory_dept":
-        if not fac_set or target_factory_id is None or int(target_factory_id) not in fac_set:
+        if target_factory_id is None:
             return False
-        if target_department_id is not None:
-            if not dept_set or int(target_department_id) not in dept_set:
+        if allowed_scope_pairs is not None:
+            valid_pairs = {(int(f), int(d)) for f, d in allowed_scope_pairs if f is not None and d is not None}
+            if not valid_pairs:
                 return False
-        return True
+            if target_department_id is None:
+                if require_department_for_factory_dept:
+                    return False
+                return any(f == int(target_factory_id) for f, _ in valid_pairs)
+            return (int(target_factory_id), int(target_department_id)) in valid_pairs
+
+        # Legacy set-based fallback (still fail-closed: requires both factory & department sets non-empty)
+        if not fac_set or not dept_set or int(target_factory_id) not in fac_set:
+            return False
+        if target_department_id is None:
+            return not require_department_for_factory_dept
+        return int(target_department_id) in dept_set
 
     return False

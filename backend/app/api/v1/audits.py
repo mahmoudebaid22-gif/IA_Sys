@@ -1,39 +1,37 @@
-import hashlib
-import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, record_audit_event, require_permission
-from backend.app.core.permissions import scope_allows
-from backend.app.models.entities import Audit, AuditReopenLog, AuditSignature, Department
+from backend.app.api.deps import (
+    AuthenticatedUser,
+    assert_in_scope,
+    get_db,
+    record_audit_event,
+    require_permission,
+    user_in_scope,
+)
+from backend.app.models.entities import Audit, AuditPlan, AuditReopenLog, AuditSignature, Department
 from backend.app.schemas.common import (
     AuditCreate,
     AuditDraftUpdate,
     AuditOut,
+    AuditReopenLogOut,
     AuditReopenRequest,
     AuditSignatureCreate,
     AuditSignatureOut,
 )
+from backend.app.services.audit_workflow import (
+    assert_audit_mutable,
+    build_canonical_audit_snapshot,
+    compute_canonical_hash,
+    transition_close_atomic,
+    transition_reopen_atomic,
+    validate_transition,
+)
 
 router = APIRouter(prefix="/audits", tags=["audits"])
-
-
-def _canonical_audit_hash(audit: Audit, form_code: str) -> str:
-    payload = {
-        "form_code": form_code,
-        "audit_id": audit.id,
-        "organization_id": audit.organization_id,
-        "factory_id": audit.factory_id,
-        "department_id": audit.department_id,
-        "audit_number": audit.audit_number,
-        "summary_notes": audit.summary_notes,
-        "version": audit.version,
-    }
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 @router.get("", response_model=list[AuditOut])
@@ -45,11 +43,8 @@ def list_audits(
     return [
         a
         for a in rows
-        if scope_allows(
-            user_org_id=current_user.organization_id,
-            scope_mode=current_user.scope_mode,
-            allowed_factory_ids=current_user.allowed_factory_ids,
-            allowed_department_ids=current_user.allowed_department_ids,
+        if user_in_scope(
+            current_user,
             target_org_id=a.organization_id,
             target_factory_id=a.factory_id,
             target_department_id=a.department_id,
@@ -72,6 +67,17 @@ def create_audit(
         target_factory_id=dept.factory_id,
         target_department_id=dept.id,
     )
+    if payload.plan_id is not None:
+        plan = db.get(AuditPlan, payload.plan_id)
+        if (
+            plan is None
+            or int(plan.organization_id) != int(current_user.organization_id)
+            or int(plan.factory_id) != int(dept.factory_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Audit plan is missing or outside the authorized organization/factory scope.",
+            )
 
     audit = Audit(
         organization_id=current_user.organization_id,
@@ -133,14 +139,16 @@ def update_audit_draft(
         target_factory_id=audit.factory_id,
         target_department_id=audit.department_id,
     )
-    if audit.status == "CLOSED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Closed audit cannot be modified.")
+    assert_audit_mutable(db, audit)
     if int(audit.version) != int(payload.expected_version):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Version conflict: expected {payload.expected_version}, current is {audit.version}.",
         )
 
+    if audit.status == "DRAFT":
+        validate_transition(audit.status, "IN_PROGRESS")
+        audit.status = "IN_PROGRESS"
     audit.summary_notes = payload.summary_notes
     audit.version += 1
     record_audit_event(
@@ -150,11 +158,34 @@ def update_audit_draft(
         action="UPDATE_AUDIT_DRAFT",
         entity_type="audit",
         entity_id=audit.id,
-        details={"version": audit.version},
+        details={"version": audit.version, "status": audit.status},
     )
     db.commit()
     db.refresh(audit)
     return audit
+
+
+@router.get("/{audit_id}/signatures", response_model=list[AuditSignatureOut])
+def list_audit_signatures(
+    audit_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+    rows = (
+        db.execute(select(AuditSignature).where(AuditSignature.audit_id == audit.id).order_by(AuditSignature.id.asc()))
+        .scalars()
+        .all()
+    )
+    return list(rows)
 
 
 @router.post("/{audit_id}/signatures", response_model=AuditSignatureOut, status_code=status.HTTP_201_CREATED)
@@ -164,7 +195,7 @@ def sign_audit(
     current_user: AuthenticatedUser = Depends(require_permission("audit.sign")),
     db: Session = Depends(get_db),
 ):
-    """Sign an audit using strictly the authenticated session identity (never client-supplied signer_id)."""
+    """Sign an audit using strictly the authenticated session identity and canonical snapshot hash."""
     audit = db.get(Audit, audit_id)
     if audit is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
@@ -176,8 +207,10 @@ def sign_audit(
     )
     if audit.status == "CLOSED":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Closed audit cannot be signed.")
+    validate_transition(audit.status, "PENDING_SIGNATURES")
 
-    p_hash = _canonical_audit_hash(audit, payload.form_code)
+    snapshot = build_canonical_audit_snapshot(db, audit, payload.form_code)
+    p_hash = compute_canonical_hash(snapshot)
     existing = db.execute(
         select(AuditSignature).where(
             AuditSignature.audit_id == audit.id,
@@ -201,6 +234,7 @@ def sign_audit(
             payload_hash=p_hash,
         )
         db.add(sig)
+    audit.status = "PENDING_SIGNATURES"
     db.flush()
     record_audit_event(
         db,
@@ -231,19 +265,7 @@ def close_audit(
         target_factory_id=audit.factory_id,
         target_department_id=audit.department_id,
     )
-    if audit.status == "CLOSED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Audit is already closed.")
-
-    sigs = db.execute(select(AuditSignature).where(AuditSignature.audit_id == audit.id)).scalars().all()
-    if not sigs:
-        raise HTTPException(
-            status_code=422,
-            detail="At least one signature is required before closing an audit.",
-        )
-
-    audit.status = "CLOSED"
-    audit.closed_at = datetime.now(timezone.utc)
-    audit.version += 1
+    audit = transition_close_atomic(db, audit)
     record_audit_event(
         db,
         organization_id=current_user.organization_id,
@@ -251,6 +273,7 @@ def close_audit(
         action="CLOSE_AUDIT",
         entity_type="audit",
         entity_id=audit.id,
+        details={"version": audit.version},
     )
     db.commit()
     db.refresh(audit)
@@ -274,25 +297,8 @@ def reopen_audit(
         target_factory_id=audit.factory_id,
         target_department_id=audit.department_id,
     )
-    if audit.status != "CLOSED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only CLOSED audits can be reopened.")
-
     prev_ver = int(audit.version)
-    db.add(
-        AuditReopenLog(
-            organization_id=audit.organization_id,
-            audit_id=audit.id,
-            reopened_by_user_id=current_user.id,
-            reason=payload.reason.strip(),
-            previous_version=prev_ver,
-        )
-    )
-    # Invalidate prior signatures so re-closing requires fresh verification & sign-off
-    db.execute(delete(AuditSignature).where(AuditSignature.audit_id == audit.id))
-    audit.status = "REOPENED"
-    audit.closed_at = None
-    audit.version = prev_ver + 1
-
+    audit = transition_reopen_atomic(db, audit, actor_user_id=current_user.id, reason=payload.reason)
     record_audit_event(
         db,
         organization_id=current_user.organization_id,
@@ -305,3 +311,26 @@ def reopen_audit(
     db.commit()
     db.refresh(audit)
     return audit
+
+
+@router.get("/{audit_id}/reopen-logs", response_model=list[AuditReopenLogOut])
+def list_reopen_logs(
+    audit_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+    rows = (
+        db.execute(select(AuditReopenLog).where(AuditReopenLog.audit_id == audit.id).order_by(AuditReopenLog.id.asc()))
+        .scalars()
+        .all()
+    )
+    return list(rows)

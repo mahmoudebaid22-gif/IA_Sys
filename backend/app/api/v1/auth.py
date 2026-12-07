@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, get_current_user, get_db, record_audit_event
+from backend.app.core.config import get_settings
+from backend.app.core.rate_limit import login_rate_limiter
 from backend.app.core.security import create_access_token, verify_secret
 from backend.app.models.entities import RevokedToken, User
 from backend.app.schemas.common import LoginRequest, LogoutResponse, TokenResponse, UserProfileOut
@@ -11,7 +13,21 @@ router = APIRouter(tags=["auth"])
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    if not get_settings().allow_local_auth:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Local password login is disabled in this environment; use OIDC SSO.",
+        )
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = f"{client_ip}:{payload.organization_id}:{payload.username.strip().lower()}"
+    allowed, retry_after = login_rate_limiter.check_and_record(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts; please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
     user = db.execute(
         select(User).where(
             User.organization_id == payload.organization_id,

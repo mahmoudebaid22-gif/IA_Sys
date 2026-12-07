@@ -1,10 +1,12 @@
 import hashlib
 import os
+import re
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
+DEFAULT_MAX_FILES_PER_ENTITY = 20
 
 ALLOWED_EXTENSIONS: dict[str, str] = {
     ".png": "image/png",
@@ -13,6 +15,24 @@ ALLOWED_EXTENSIONS: dict[str, str] = {
     ".webp": "image/webp",
     ".pdf": "application/pdf",
 }
+
+
+def sanitize_filename(filename: str) -> str:
+    """Strip path traversal components, control chars, and header-breaking quotes."""
+    raw = str(filename or "upload").replace("\\", "/")
+    base = raw.rsplit("/", 1)[-1].strip()
+    cleaned = re.sub(r'[\x00-\x1f\x7f"<>:|?*\\]+', "_", base).strip(" .")
+    if not cleaned:
+        return "upload"
+    return cleaned[:255]
+
+
+def get_max_files_per_entity() -> int:
+    try:
+        val = int(os.environ.get("MAX_FILES_PER_ENTITY", str(DEFAULT_MAX_FILES_PER_ENTITY)))
+        return max(1, val)
+    except ValueError:
+        return DEFAULT_MAX_FILES_PER_ENTITY
 
 
 def validate_file_content(filename: str, data: bytes) -> tuple[str, str]:

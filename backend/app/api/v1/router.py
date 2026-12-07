@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
-from backend.app.api.v1 import audit_events, audits, auth, capa, checklists, files, organizations, plans, reports
+from backend.app.api.v1 import audit_events, audits, auth, capa, checklists, files, organizations, plans, reports, users
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(organizations.router)
+api_v1_router.include_router(users.router)
 api_v1_router.include_router(plans.router)
 api_v1_router.include_router(audits.router)
 api_v1_router.include_router(checklists.router)

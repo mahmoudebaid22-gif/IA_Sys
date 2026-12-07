@@ -17,7 +17,7 @@
   </header>
 
   <main class="container">
-    <div id="global-msg" class="msg hidden" role="alert"></div>
+    <div id="global-msg" class="msg hidden" role="alert" aria-live="polite"></div>
 
     <!-- Login View -->
     <section id="login-view" class="card login-card">
@@ -43,12 +43,13 @@
     <section id="portal-view" class="hidden">
       <div class="kpi-grid" id="kpi-grid"></div>
 
-      <div class="tabs">
-        <button type="button" class="tab-btn active" data-tab="audits" id="tab-audits">المراجعات</button>
-        <button type="button" class="tab-btn" data-tab="plans" id="tab-plans">خطط التوزيع</button>
-        <button type="button" class="tab-btn" data-tab="capa" id="tab-capa">الإجراءات التصحيحية (CAPA)</button>
-        <button type="button" class="tab-btn" data-tab="files" id="tab-files">الأدلة والمرفقات</button>
-        <button type="button" class="tab-btn" data-tab="events" id="tab-events">سجل التدقيق</button>
+      <div class="tabs" role="tablist" aria-label="Portal Navigation">
+        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="audits" id="tab-audits">المراجعات</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="plans" id="tab-plans">خطط التوزيع</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="capa" id="tab-capa">الإجراءات التصحيحية (CAPA)</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="files" id="tab-files">الأدلة والمرفقات</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="events" id="tab-events">سجل التدقيق</button>
+        <button type="button" class="btn btn-sec" id="mgmt-review-btn">تقرير مراجعة الإدارة (A4)</button>
         <button type="button" class="btn btn-ok" id="export-csv-btn">تصدير CSV</button>
       </div>
 

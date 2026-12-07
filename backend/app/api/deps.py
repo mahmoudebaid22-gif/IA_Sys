@@ -28,6 +28,7 @@ class AuthenticatedUser:
     is_active: bool
     allowed_factory_ids: tuple[int, ...]
     allowed_department_ids: tuple[int, ...]
+    allowed_scope_pairs: tuple[tuple[int | None, int | None], ...] = ()
     token_jti: str = ""
 
 
@@ -64,6 +65,12 @@ def get_current_user(
 
     fac_ids = tuple(sorted({s.factory_id for s in user.scopes if s.factory_id is not None}))
     dept_ids = tuple(sorted({s.department_id for s in user.scopes if s.department_id is not None}))
+    scope_pairs = tuple(
+        sorted(
+            {(s.factory_id, s.department_id) for s in user.scopes},
+            key=lambda p: (p[0] if p[0] is not None else -1, p[1] if p[1] is not None else -1),
+        )
+    )
     return AuthenticatedUser(
         id=user.id,
         organization_id=user.organization_id,
@@ -75,6 +82,7 @@ def get_current_user(
         is_active=user.is_active,
         allowed_factory_ids=fac_ids,
         allowed_department_ids=dept_ids,
+        allowed_scope_pairs=scope_pairs,
         token_jti=jti,
     )
 
@@ -88,21 +96,41 @@ def require_permission(permission: str) -> Callable:
     return _checker
 
 
+def user_in_scope(
+    user: AuthenticatedUser,
+    *,
+    target_org_id: int,
+    target_factory_id: int | None = None,
+    target_department_id: int | None = None,
+    require_department_for_factory_dept: bool = False,
+) -> bool:
+    return scope_allows(
+        user_org_id=user.organization_id,
+        scope_mode=user.scope_mode,
+        allowed_factory_ids=user.allowed_factory_ids,
+        allowed_department_ids=user.allowed_department_ids,
+        allowed_scope_pairs=user.allowed_scope_pairs,
+        target_org_id=target_org_id,
+        target_factory_id=target_factory_id,
+        target_department_id=target_department_id,
+        require_department_for_factory_dept=require_department_for_factory_dept,
+    )
+
+
 def assert_in_scope(
     user: AuthenticatedUser,
     *,
     target_org_id: int,
     target_factory_id: int | None = None,
     target_department_id: int | None = None,
+    require_department_for_factory_dept: bool = False,
 ) -> None:
-    if not scope_allows(
-        user_org_id=user.organization_id,
-        scope_mode=user.scope_mode,
-        allowed_factory_ids=user.allowed_factory_ids,
-        allowed_department_ids=user.allowed_department_ids,
+    if not user_in_scope(
+        user,
         target_org_id=target_org_id,
         target_factory_id=target_factory_id,
         target_department_id=target_department_id,
+        require_department_for_factory_dept=require_department_for_factory_dept,
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Resource is outside your authorized scope.")
 

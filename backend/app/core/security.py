@@ -41,6 +41,8 @@ def create_access_token(user_id: int, organization_id: int, role_key: str) -> st
     settings = get_settings()
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
         "sub": str(user_id),
         "org_id": int(organization_id),
         "role": str(role_key),
@@ -53,4 +55,11 @@ def create_access_token(user_id: int, organization_id: int, role_key: str) -> st
 
 def decode_access_token(token: str) -> dict[str, Any]:
     settings = get_settings()
-    return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    return jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[settings.jwt_algorithm],
+        issuer=settings.jwt_issuer,
+        audience=settings.jwt_audience,
+        options={"require": ["iss", "aud", "sub", "org_id", "jti", "iat", "exp"]},
+    )

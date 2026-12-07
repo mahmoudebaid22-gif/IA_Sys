@@ -15,6 +15,7 @@
       tabCapa: "الإجراءات التصحيحية (CAPA)",
       tabFiles: "الأدلة والمرفقات",
       tabEvents: "سجل التدقيق",
+      mgmtReview: "تقرير مراجعة الإدارة (A4)",
       exportCsv: "تصدير CSV",
       kpis: ["إجمالي الخطط", "الخطط المعتمدة", "إجمالي المراجعات", "المراجعات المغلقة", "CAPA مفتوحة", "نسبة الإنجاز %"],
     },
@@ -29,6 +30,7 @@
       tabCapa: "CAPA Actions",
       tabFiles: "Evidence Files",
       tabEvents: "Audit Log",
+      mgmtReview: "Management Review (A4)",
       exportCsv: "Export CSV",
       kpis: ["Total Plans", "Approved Plans", "Total Audits", "Closed Audits", "Open CAPAs", "Completion %"],
     },
@@ -85,6 +87,7 @@
     $("tab-capa").textContent = t.tabCapa;
     $("tab-files").textContent = t.tabFiles;
     $("tab-events").textContent = t.tabEvents;
+    $("mgmt-review-btn").textContent = t.mgmtReview;
     $("export-csv-btn").textContent = t.exportCsv;
   }
 
@@ -277,21 +280,46 @@
       const tr = document.createElement("tr");
       tr.append(cell(c.id), cell(c.action_number), cell(c.audit_id), cell(c.description), cell(c.status));
       const actTd = document.createElement("td");
-      if (c.status !== "CLOSED") {
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      if (c.status !== "CLOSED" && c.status !== "CANCELLED") {
         const closeBtn = document.createElement("button");
         closeBtn.className = "btn btn-ok";
         closeBtn.textContent = "Close CAPA";
         closeBtn.onclick = async () => {
+          const rootCause = window.prompt("السبب الجذري (Root Cause):", c.root_cause || "");
+          if (!rootCause || !rootCause.trim()) return;
+          const correctiveAction = window.prompt("الإجراء التصحيحي (Corrective Action):", c.corrective_action || "");
+          if (!correctiveAction || !correctiveAction.trim()) return;
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
-              body: JSON.stringify({ status: "CLOSED" }),
+              body: JSON.stringify({
+                root_cause: rootCause.trim(),
+                corrective_action: correctiveAction.trim(),
+                status: "CLOSED",
+              }),
             });
             showMsg(`Closed CAPA #${c.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
         actTd.appendChild(closeBtn);
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "btn btn-warn";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/capa-actions/${c.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: "CANCELLED" }),
+            });
+            showMsg(`Cancelled CAPA #${c.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(cancelBtn);
       }
       tr.appendChild(actTd);
       tb.appendChild(tr);
@@ -453,6 +481,15 @@
     if (token) loadDashboard().catch(() => {});
   });
 
+  $("mgmt-review-btn").addEventListener("click", async () => {
+    try {
+      const resp = await apiFetch("/api/v1/reports/management-review/print");
+      const blob = new Blob([await resp.text()], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+    } catch (e) { showMsg(e.message, true); }
+  });
+
   $("export-csv-btn").addEventListener("click", async () => {
     try {
       const resp = await apiFetch("/api/v1/reports/audits-export.csv");
@@ -468,8 +505,12 @@
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
       btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
       ["audits", "plans", "capa", "files", "events"].forEach((name) => {
         $(`panel-${name}`).classList.toggle("hidden", name !== btn.dataset.tab);
       });

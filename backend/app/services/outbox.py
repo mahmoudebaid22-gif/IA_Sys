@@ -1,12 +1,40 @@
 """Transactional Notification Outbox service (idempotent, retry-safe, env-only SMTP)."""
 
+import os
+import smtplib
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from typing import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.models.entities import NotificationOutbox
+
+
+def build_env_smtp_sender() -> Callable[[str, str, str], None]:
+    """Build an SMTP sender strictly from environment variables (never reads DB or logs password)."""
+    host = os.environ.get("SMTP_HOST", "").strip()
+    port = int(os.environ.get("SMTP_PORT", "587").strip() or "587")
+    user = os.environ.get("SMTP_USER", "").strip()
+    password = os.environ.get("SMTP_PASSWORD", "")
+    if not host:
+        raise RuntimeError("SMTP_HOST environment variable is not configured.")
+
+    def _send(recipient_email: str, subject: str, body_html: str) -> None:
+        msg = EmailMessage()
+        msg["From"] = user or "noreply@ia-sys.local"
+        msg["To"] = recipient_email
+        msg["Subject"] = subject
+        msg.set_content("This notification requires an HTML-capable email client.")
+        msg.add_alternative(body_html, subtype="html")
+        with smtplib.SMTP(host, port, timeout=15) as smtp:
+            smtp.starttls()
+            if user and password:
+                smtp.login(user, password)
+            smtp.send_message(msg)
+
+    return _send
 
 
 def enqueue_notification(
