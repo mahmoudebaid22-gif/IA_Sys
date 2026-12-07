@@ -36,4 +36,4 @@ jobs:
 
       - name: Run unit & API tests (synthetic data only)
         run: |
-          pytest tests backend/tests -v
+          python -m pytest tests backend/tests -v
