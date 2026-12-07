@@ -13,8 +13,20 @@
 
 ---
 
-## 1.1 تشغيل وإيقاف PostgreSQL المحلي (Portable بدون Docker)
+## 1.1 تشغيل وإيقاف حزمة الـ Pilot المحلية بسطر واحد (Portable بدون Docker)
 
+```powershell
+# تشغيل PostgreSQL 17.4 + Alembic + بوابة FastAPI على http://127.0.0.1:8000/portal/
+powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\start_pilot_local.ps1
+
+# (اختياري لأول مرة فقط لتغذية بيانات تجريبية اصطناعية 100%)
+powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\start_pilot_local.ps1 -SeedSynthetic
+
+# إيقاف نظيف لكل من FastAPI وPostgreSQL
+powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\stop_pilot_local.ps1
+```
+
+### أوامر PostgreSQL المنفردة (عند الحاجة)
 ```powershell
 # تشغيل الخادم محلياً (يستمع على 127.0.0.1:5432 فقط)
 E:\PostgreSQL\17\pgsql\bin\pg_ctl.exe -D E:\PostgreSQL\data -l E:\PostgreSQL\pg.log start
