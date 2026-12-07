@@ -17,6 +17,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.view",
         "capa.manage",
         "capa.verify",
+        "file.upload",
+        "file.download",
         "audit_log.view",
     },
     "quality_manager": {
@@ -31,6 +33,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.view",
         "capa.manage",
         "capa.verify",
+        "file.upload",
+        "file.download",
     },
     "auditor": {
         "org.view",
@@ -41,6 +45,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "capa.view",
         "capa.manage",
         "capa.verify",
+        "file.upload",
+        "file.download",
     },
     "auditee": {
         "org.view",
@@ -49,6 +55,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "audit.sign",
         "capa.view",
         "capa.manage",
+        "file.upload",
+        "file.download",
     },
 }
 

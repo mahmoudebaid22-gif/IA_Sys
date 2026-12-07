@@ -30,6 +30,7 @@ backups/
 signatures/
 auditor_docs/
 evidence/
+storage_objects/
 logos/*
 !logos/app_icon.ico
 *.xlsx

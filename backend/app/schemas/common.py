@@ -165,3 +165,74 @@ class AuditEventOut(BaseModel):
     entity_id: str
     details_json: str
     occurred_at: datetime
+
+
+class ChecklistItemCreate(BaseModel):
+    clause_ref: str = Field(min_length=1, max_length=120)
+    question: str = Field(min_length=1, max_length=2000)
+    sort_order: int = Field(default=1, ge=1)
+
+
+class ChecklistItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    template_id: int
+    clause_ref: str
+    question: str
+    sort_order: int
+
+
+class ChecklistTemplateCreate(BaseModel):
+    factory_id: int
+    department_id: int
+    title: str = Field(min_length=1, max_length=200)
+    items: list[ChecklistItemCreate] = Field(min_length=1)
+
+
+class ChecklistTemplateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    factory_id: int
+    department_id: int
+    title: str
+    version: int
+    status: str
+    items: list[ChecklistItemOut] = []
+
+
+class AuditResponseUpsert(BaseModel):
+    checklist_item_id: int
+    result: str = Field(pattern=r"^(COMPLIANT|NON_COMPLIANT|NOT_APPLICABLE)$")
+    evidence_note: str = ""
+    action_number: str = ""
+
+
+class AuditResponseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    audit_id: int
+    checklist_item_id: int
+    result: str
+    evidence_note: str
+    action_number: str
+
+
+class StoredFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    factory_id: int
+    department_id: int | None
+    entity_type: str
+    entity_id: str
+    original_name: str
+    content_type: str
+    size_bytes: int
+    sha256_checksum: str
+    uploaded_by_user_id: int
+    created_at: datetime

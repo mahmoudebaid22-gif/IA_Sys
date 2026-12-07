@@ -32,7 +32,7 @@ jobs:
 
       - name: Syntax check (py_compile)
         run: |
-          python -m py_compile app.py auth.py database.py backup_manager.py email_notifier.py i18n.py logger_setup.py management_review_pack.py print_templates.py ui_components.py utils.py tabs/*.py tests/*.py backend/app/*.py backend/app/*/*.py backend/app/api/v1/*.py backend/tests/*.py
+          python -m py_compile app.py auth.py database.py backup_manager.py email_notifier.py i18n.py logger_setup.py management_review_pack.py print_templates.py ui_components.py utils.py tabs/*.py tests/*.py backend/app/*.py backend/app/*/*.py backend/app/api/v1/*.py backend/tests/*.py scripts/*.py
 
       - name: Run unit & API tests (synthetic data only)
         run: |
