@@ -22,16 +22,18 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
+            backend/requirements.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+          pip install -r backend/requirements.txt
 
       - name: Syntax check (py_compile)
         run: |
-          python -m py_compile app.py auth.py database.py backup_manager.py email_notifier.py i18n.py logger_setup.py management_review_pack.py print_templates.py ui_components.py utils.py tabs/*.py tests/*.py
+          python -m py_compile app.py auth.py database.py backup_manager.py email_notifier.py i18n.py logger_setup.py management_review_pack.py print_templates.py ui_components.py utils.py tabs/*.py tests/*.py backend/app/*.py backend/app/*/*.py backend/app/api/v1/*.py backend/tests/*.py
 
-      - name: Run unit tests (synthetic data only)
+      - name: Run unit & API tests (synthetic data only)
         run: |
-          pytest -v
+          pytest tests backend/tests -v

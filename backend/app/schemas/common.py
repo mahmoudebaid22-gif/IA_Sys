@@ -1,0 +1,167 @@
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class HealthResponse(BaseModel):
+    status: str
+
+
+class LoginRequest(BaseModel):
+    organization_id: int
+    username: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class UserProfileOut(BaseModel):
+    """Explicit safe user schema — never exposes password_hash or internal secrets."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    username: str
+    display_name: str
+    email: str
+    role_key: str
+    scope_mode: str
+    is_active: bool
+    allowed_factory_ids: list[int] = []
+    allowed_department_ids: list[int] = []
+
+
+class FactoryCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class FactoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    code: str
+    name: str
+    status: str
+
+
+class DepartmentCreate(BaseModel):
+    factory_id: int
+    name: str = Field(min_length=1, max_length=200)
+
+
+class DepartmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    factory_id: int
+    name: str
+    status: str
+
+
+class AuditPlanCreate(BaseModel):
+    factory_id: int
+    year: int = Field(ge=2020, le=2100)
+    quarter: str = Field(pattern=r"^Q[1-4]$")
+
+
+class AuditPlanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    factory_id: int
+    year: int
+    quarter: str
+    status: str
+    approved_at: datetime | None = None
+    approved_by_user_id: int | None = None
+
+
+class AuditCreate(BaseModel):
+    factory_id: int
+    department_id: int
+    plan_id: int | None = None
+    audit_number: str = Field(min_length=1, max_length=64)
+    summary_notes: str = ""
+
+
+class AuditDraftUpdate(BaseModel):
+    summary_notes: str = ""
+    expected_version: int = Field(ge=1)
+
+
+class AuditOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    factory_id: int
+    department_id: int
+    plan_id: int | None = None
+    audit_number: str
+    status: str
+    summary_notes: str
+    version: int
+    closed_at: datetime | None = None
+
+
+class AuditSignatureCreate(BaseModel):
+    form_code: str = Field(pattern=r"^IMP-IA-F0[234]$")
+    role_key: str = Field(pattern=r"^(auditor|auditee|qa_manager)$")
+
+
+class AuditSignatureOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    audit_id: int
+    form_code: str
+    role_key: str
+    signer_user_id: int
+    payload_hash: str
+    signed_at: datetime
+
+
+class CapaCreate(BaseModel):
+    audit_id: int
+    action_number: str = Field(min_length=1, max_length=64)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+class CapaUpdate(BaseModel):
+    root_cause: str | None = None
+    corrective_action: str | None = None
+    status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|CLOSED)$")
+
+
+class CapaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    audit_id: int
+    factory_id: int
+    department_id: int
+    action_number: str
+    description: str
+    root_cause: str
+    corrective_action: str
+    status: str
+
+
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    actor_user_id: int | None
+    action: str
+    entity_type: str
+    entity_id: str
+    details_json: str
+    occurred_at: datetime
