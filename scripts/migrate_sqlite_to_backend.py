@@ -9,7 +9,13 @@ Rules:
 
 import argparse
 import sqlite3
+import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
