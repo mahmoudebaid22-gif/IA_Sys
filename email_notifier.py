@@ -1,5 +1,6 @@
 import html
 import smtplib
+import threading
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -230,8 +231,20 @@ def notify_audit_closed_with_capa(conn, factory: str, department: str, audit_num
     return send_html_email(conn, recipients, subject, html_out)
 
 
+_CAPA_REMINDER_LOCK = threading.Lock()
+
+
 def run_automated_capa_reminders(conn) -> int:
-    """فحص الـ CAPA المفتوحة التي اقترب موعد استحقاقها أو تأخرت وإرسال تذكير يومي مرة واحدة."""
+    """فحص الـ CAPA المفتوحة التي اقترب موعد استحقاقها أو تأخرت وإرسال تذكير يومي مرة واحدة بأمان ضد التكرار."""
+    if not _CAPA_REMINDER_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        return _run_automated_capa_reminders_impl(conn)
+    finally:
+        _CAPA_REMINDER_LOCK.release()
+
+
+def _run_automated_capa_reminders_impl(conn) -> int:
     cfg = _get_smtp_config(conn)
     if cfg.get("smtp_enabled", "0") != "1":
         return 0

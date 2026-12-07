@@ -196,7 +196,7 @@ def compute_user_scope(user_obj: dict | None) -> dict:
     if eff_mode == "factories":
         return {
             "scope_mode": "factories",
-            "is_restricted": bool(fac_list),
+            "is_restricted": True,
             "is_dept_restricted": False,
             "factories": fac_list,
             "departments": [],
@@ -228,12 +228,13 @@ def matches_user_scope(
         return True
 
     allowed_facs = [str(f).strip().lower() for f in (sc.get("factories") or []) if str(f).strip()]
+    if not allowed_facs:
+        return False
     r_fac = " ".join(str(row_factory or "").split()).strip().lower()
-    if allowed_facs:
-        if r_fac and r_fac not in ("الكل", "all") and r_fac not in allowed_facs:
-            return False
-        if not r_fac:
-            return False
+    if not r_fac:
+        return False
+    if r_fac not in ("الكل", "all") and r_fac not in allowed_facs:
+        return False
 
     if check_department and sc.get("is_dept_restricted"):
         allowed_depts = [str(d).strip().lower() for d in (sc.get("departments") or []) if str(d).strip()]

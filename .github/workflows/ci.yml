@@ -1,0 +1,37 @@
+name: CI - Lint & Synthetic Unit Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      AUDIT_DB_PATH: /tmp/ci_synthetic_audit.db
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Syntax check (py_compile)
+        run: |
+          python -m py_compile app.py auth.py database.py backup_manager.py email_notifier.py i18n.py logger_setup.py management_review_pack.py print_templates.py ui_components.py utils.py tabs/*.py tests/*.py
+
+      - name: Run unit tests (synthetic data only)
+        run: |
+          pytest -v

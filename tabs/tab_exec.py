@@ -279,8 +279,9 @@ def _upsert_audit_header(
     unreviewed_items: str, checklist_notes: str,
     capa_cnt: int, date_agreed: str, alt_date: str,
     capa_date_agreed: str, capa_alt_date: str, capa_delay_reason: str,
-    wf_status: str, docs_snapshot_json: str = None
-):
+    wf_status: str, docs_snapshot_json: str = None, updated_by: str = ""
+) -> str:
+    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     cur.execute("""
         INSERT INTO audit_headers (
             unique_key, factory, department, audit_number, notification_date,
@@ -289,8 +290,8 @@ def _upsert_audit_header(
             eff_1, eff_2, eff_3, opp_1, opp_2, opp_3,
             unreviewed_items, checklist_notes, capa_count, date_agreed, alt_date,
             capa_date_agreed, capa_alt_date, capa_delay_reason,
-            workflow_status, docs_snapshot_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            workflow_status, docs_snapshot_json, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(unique_key) DO UPDATE SET
             factory = excluded.factory,
             department = excluded.department,
@@ -321,7 +322,9 @@ def _upsert_audit_header(
             capa_alt_date = excluded.capa_alt_date,
             capa_delay_reason = excluded.capa_delay_reason,
             workflow_status = excluded.workflow_status,
-            docs_snapshot_json = COALESCE(excluded.docs_snapshot_json, audit_headers.docs_snapshot_json)
+            docs_snapshot_json = COALESCE(excluded.docs_snapshot_json, audit_headers.docs_snapshot_json),
+            updated_at = excluded.updated_at,
+            updated_by = excluded.updated_by
     """, (
         unique_key, factory, dept, audit_num, notif_date.strftime("%Y-%m-%d"),
         audit_date.strftime("%Y-%m-%d"), get_arabic_day_name(audit_date), audit_time, audit_type, auditee_name,
@@ -331,8 +334,9 @@ def _upsert_audit_header(
         opp_res[0], opp_res[1], opp_res[2],
         unreviewed_items, checklist_notes, str(capa_cnt), date_agreed, alt_date,
         capa_date_agreed, capa_alt_date, capa_delay_reason,
-        wf_status, docs_snapshot_json
+        wf_status, docs_snapshot_json, now_ts, str(updated_by or "")
     ))
+    return now_ts
 
 
 def _save_archive_rows(cur, unique_key: str, factory: str, audit_type: str, dept: str,
@@ -418,13 +422,15 @@ def sync_draft_and_save_signature(
     p_hash = compute_audit_payload_hash(hdr_dict, docs=docs_list, archive_rows=arch_hash_rows, form_code=f_code)
 
     cur = conn.cursor()
+    new_hdr_updated_at = None
     if can_write_audit_body:
-        _upsert_audit_header(
+        new_hdr_updated_at = _upsert_audit_header(
             cur, unique_key, factory, dept, audit_num,
             notif_date, audit_date, audit_time, audit_type, auditee_name,
             qa_manager, team_records, gen_res, eff_res, opp_res,
             unreviewed_items, checklist_notes, capa_cnt, date_agreed, alt_date,
-            capa_date_agreed, capa_alt_date, capa_delay_reason, wf_to_save
+            capa_date_agreed, capa_alt_date, capa_delay_reason, wf_to_save,
+            updated_by=curr_u.get("full_name") or curr_u.get("username") or ""
         )
         if edited_df is not None:
             _save_archive_rows(
@@ -454,6 +460,8 @@ def sync_draft_and_save_signature(
     ))
     conn.commit()
     clear_db_cache()
+    if new_hdr_updated_at:
+        st.session_state[f"audit_loaded_updated_at_{unique_key}"] = new_hdr_updated_at
 
     del_txt = f" | تفويض: {delegation_note}" if delegation_note else ""
     log_system_event(
@@ -1124,6 +1132,9 @@ def render_tab_exec(conn):
 
         saved_hdr_row = conn.execute("SELECT * FROM audit_headers WHERE unique_key = ?", (unique_key,)).fetchone()
         saved_hdr = dict(saved_hdr_row) if saved_hdr_row else {}
+        loaded_ver_key = f"audit_loaded_updated_at_{unique_key}"
+        if loaded_ver_key not in st.session_state:
+            st.session_state[loaded_ver_key] = str(saved_hdr.get("updated_at") or "")
 
         depts_master_df = pd.read_sql_query(
             "SELECT department, manager_name FROM departments_master WHERE factory = ?",
@@ -1554,6 +1565,7 @@ def render_tab_exec(conn):
                         )
                         st.session_state.pop(f"reset_flag_{unique_key}", None)
                         st.session_state.pop(f"fetched_map_{unique_key}", None)
+                        st.session_state.pop(f"audit_loaded_updated_at_{unique_key}", None)
                         _clear_chk_edit_state(unique_key)
                         st.rerun()
 
@@ -2012,6 +2024,23 @@ def render_tab_exec(conn):
                         st.stop()
 
                 try:
+                    # فحص التعديل المتزامن (Optimistic Locking) لمنع مسح تعديلات مستخدم آخر
+                    latest_ver_row = conn.execute(
+                        "SELECT updated_at, updated_by FROM audit_headers WHERE unique_key = ?",
+                        (unique_key,),
+                    ).fetchone()
+                    db_updated_at = str(latest_ver_row["updated_at"] or "") if latest_ver_row else ""
+                    db_updated_by = str(latest_ver_row["updated_by"] or "مستخدم آخر") if latest_ver_row else "مستخدم آخر"
+                    expected_updated_at = str(st.session_state.get(loaded_ver_key, "") or "")
+                    if db_updated_at and db_updated_at != expected_updated_at:
+                        st.error(
+                            f"⚠️ **تعذّر الحفظ لتجنّب مسح تعديلات زميل آخر!**\n\n"
+                            f"قام **({db_updated_by})** بحفظ تعديلات أحدث على هذه المراجعة في `{db_updated_at[:19]}` أثناء فتحك لها.\n"
+                            f"يرجى تحديث الصفحة (F5) أو إعادة اختيار المراجعة لتحميل أحدث نسخة ثم الحفظ."
+                        )
+                        st.session_state.pop(loaded_ver_key, None)
+                        st.stop()
+
                     cur = conn.cursor()
                     audit_date_str = audit_date.strftime("%Y-%m-%d")
                     audit_day_ar = get_arabic_day_name(audit_date)
@@ -2022,7 +2051,7 @@ def render_tab_exec(conn):
                         docs_now = _fetch_dept_docs_list(conn, selected_factory, selected_dept)
                         docs_snapshot_str = json.dumps(docs_now, ensure_ascii=False)
 
-                    _upsert_audit_header(
+                    new_updated_at = _upsert_audit_header(
                         cur, unique_key, selected_factory, selected_dept, audit_number,
                         notif_date, audit_date, audit_time, audit_type, auditee_name,
                         qa_manager, team_records,
@@ -2032,7 +2061,8 @@ def render_tab_exec(conn):
                         unreviewed_items, checklist_notes,
                         nc_auto_count, date_agreed, alt_date,
                         capa_date_agreed, capa_alt_date, capa_delay_reason,
-                        target_wf_status, docs_snapshot_json=docs_snapshot_str
+                        target_wf_status, docs_snapshot_json=docs_snapshot_str,
+                        updated_by=u_fname or u_name
                     )
                     saved_rows_count = _save_archive_rows(
                         cur, unique_key, selected_factory, audit_type, selected_dept,
@@ -2062,6 +2092,7 @@ def render_tab_exec(conn):
 
                     conn.commit()
                     clear_db_cache()
+                    st.session_state[loaded_ver_key] = new_updated_at
                     st.session_state.pop(f"reset_flag_{unique_key}", None)
                     st.session_state.pop(f"fetched_map_{unique_key}", None)
                     st.session_state.pop(f"chk_edits_{unique_key}", None)

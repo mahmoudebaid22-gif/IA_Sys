@@ -16,9 +16,30 @@ __pycache__/
 *$py.class
 pyc_backup/
 
-# Logs, backups & SQLite WAL temp files
+# Logs, backups & SQLite databases / WAL temp files
 logs/
 backups/
 *.log
+*.db
+*.sqlite
+*.sqlite3
 *.db-wal
 *.db-shm
+
+# Sensitive user data, attachments, signatures, spreadsheets & local secrets
+signatures/
+auditor_docs/
+evidence/
+logos/*
+!logos/app_icon.ico
+*.xlsx
+*.xlsm
+*.xls
+.env
+.env.*
+!.env.example
+
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/

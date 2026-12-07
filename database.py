@@ -4,6 +4,7 @@ import json
 import hashlib
 import secrets
 import sqlite3
+import time
 import threading
 from datetime import datetime, timedelta
 import streamlit as st
@@ -130,8 +131,23 @@ DEFAULT_ROLE_DEFINITIONS = {
 }
 
 _INIT_LOCK = threading.Lock()
+_CACHE_VER_LOCK = threading.Lock()
+_DB_CACHE_VERSION = 0
 _TABLES_INITIALIZED = False
 _INITIALIZED_DB_PATH = None
+
+
+def run_write_with_retry(fn, max_retries: int = 4, base_delay: float = 0.15):
+    """تنفيذ عملية كتابة على SQLite مع إعادة محاولة تلقائية عند حدوث قفل مؤقت (database is locked)."""
+    for attempt in range(max_retries):
+        try:
+            return fn()
+        except sqlite3.OperationalError as ex:
+            msg = str(ex).lower()
+            if ("locked" in msg or "busy" in msg) and attempt < max_retries - 1:
+                time.sleep(base_delay * (2 ** attempt))
+                continue
+            raise
 
 
 def get_db_path() -> str:
@@ -144,23 +160,24 @@ def get_conn():
     db_file = get_db_path()
     if not os.path.exists(db_file):
         ensure_tables(force=True)
-    conn = sqlite3.connect(db_file, timeout=15.0, check_same_thread=False)
+    conn = sqlite3.connect(db_file, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA busy_timeout=30000;")
+    conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA cache_size=-16000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
 
 def clear_db_cache():
-    """مسح جميع الاستعلامات المخبأة عند حدوث أي عملية إضافة أو تعديل أو توقيع."""
-    try:
-        st.cache_data.clear()
-    except Exception:
-        pass
+    """تحديث إصدار الكاش عند حدوث أي عملية إضافة أو تعديل أو توقيع بدون تفريغ قسري للذاكرة."""
+    global _DB_CACHE_VERSION
+    with _CACHE_VER_LOCK:
+        _DB_CACHE_VERSION += 1
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=16, show_spinner=False)
 def cached_sidebar_stats(db_mtime: float) -> dict:
     """استعلام مخبأ لمؤشرات الشريط الجانبي والملخص العام."""
     conn = get_conn()
@@ -189,9 +206,9 @@ def cached_sidebar_stats(db_mtime: float) -> dict:
         conn.close()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=128, show_spinner=False)
 def cached_query_rows(query: str, params: tuple = (), db_mtime: float = 0.0) -> list:
-    """تنفيذ استعلامات القراءة الثقيلة مع تخزين مؤقت لمدة 60 ثانية."""
+    """تنفيذ استعلامات القراءة الثقيلة مع تخزين مؤقت لمدة 60 ثانية وحد أقصى للذاكرة."""
     conn = get_conn()
     try:
         rows = conn.execute(query, params).fetchall()
@@ -201,7 +218,7 @@ def cached_query_rows(query: str, params: tuple = (), db_mtime: float = 0.0) -> 
 
 
 def get_db_mtime() -> float:
-    """إرجاع أحدث وقت تعديل بين ملف قاعدة البيانات وملف -wal لضمان تحديث الكاش تلقائياً."""
+    """إرجاع أحدث وقت تعديل لقاعدة البيانات مدمجاً مع رقم إصدار الكاش لضمان التحديث التلقائي."""
     db_file = get_db_path()
     mtimes = []
     for path in (db_file, f"{db_file}-wal"):
@@ -210,7 +227,8 @@ def get_db_mtime() -> float:
                 mtimes.append(os.path.getmtime(path))
         except Exception:
             pass
-    return max(mtimes) if mtimes else 0.0
+    base_mtime = max(mtimes) if mtimes else 0.0
+    return base_mtime + (_DB_CACHE_VERSION * 1e-4)
 
 
 MAX_PIN_ATTEMPTS = 3
@@ -343,11 +361,15 @@ def _verify_user_pin_and_lockout(
                 )
             conn.commit()
         elif "failed_attempts" in user_keys and "locked_until" in user_keys:
-            conn.execute(
-                "UPDATE users_sign SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
-                (user_id,),
-            )
-            conn.commit()
+            # تجنب الكتابة غير الضرورية في SQLite عند كل تسجيل دخول ناجح لتقليل التزاحم
+            has_prior_failures = int(user_dict.get("failed_attempts") or 0) > 0
+            has_prior_lock = bool(str(user_dict.get("locked_until") or "").strip())
+            if has_prior_failures or has_prior_lock:
+                conn.execute(
+                    "UPDATE users_sign SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+                    (user_id,),
+                )
+                conn.commit()
         user_dict["failed_attempts"] = 0
         user_dict["locked_until"] = None
         user_dict["role"] = str(user_dict.get("role") or "auditor").lower().strip()
@@ -744,12 +766,14 @@ def ensure_tables(force: bool = False):
             if db_parent:
                 os.makedirs(db_parent, exist_ok=True)
 
-        conn = sqlite3.connect(db_file, timeout=15.0, check_same_thread=False)
+        conn = sqlite3.connect(db_file, timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA busy_timeout=30000;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            conn.execute("PRAGMA cache_size=-16000;")
             conn.execute("PRAGMA foreign_keys=ON;")
             cur = conn.cursor()
 
@@ -841,7 +865,9 @@ def ensure_tables(force: bool = False):
                     capa_date_agreed TEXT,
                     capa_alt_date TEXT,
                     capa_delay_reason TEXT,
-                    docs_snapshot_json TEXT
+                    docs_snapshot_json TEXT,
+                    updated_at TEXT,
+                    updated_by TEXT
                 )
             """)
 
@@ -853,6 +879,8 @@ def ensure_tables(force: bool = False):
                 "capa_alt_date": "TEXT",
                 "capa_delay_reason": "TEXT",
                 "docs_snapshot_json": "TEXT",
+                "updated_at": "TEXT",
+                "updated_by": "TEXT",
             }
             for col_name, col_def in hdr_migrations.items():
                 if col_name not in cols_hdr:

@@ -16,3 +16,16 @@
    build_launcher.bat
    AuditSystem.exe
    ```
+
+## التطوير والاختبار ببيانات اصطناعية (Clean Local Dev)
+
+* **سياسة البيانات:** لا تضف أي قواعد بيانات حقيقية (`*.db`) أو توقيعات (`signatures/`) أو مستندات (`auditor_docs/`, `evidence/`) أو ملفات Excel أو `.env` إلى Git. استخدم `.env.example` كمرجع فقط.
+* **تشغيل الاختبارات (بدون استخدام قاعدة بيانات حقيقية):**
+  ```bash
+  pip install -r requirements-dev.txt
+  pytest -v
+  ```
+  أو باستخدام `unittest` المدمج في Python بدون تثبيت إضافي:
+  ```bash
+  python -m unittest discover -s tests -v
+  ```

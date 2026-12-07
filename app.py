@@ -1,4 +1,5 @@
 import html
+import threading
 from datetime import datetime
 import streamlit as st
 from database import (
@@ -40,6 +41,43 @@ st.set_page_config(
 )
 
 _LOCAL_FONT_RULES = get_local_font_css()
+_DAILY_JOBS_LOCK = threading.Lock()
+_DAILY_JOBS_TRIGGERED_DATE = ""
+
+
+def _run_daily_background_jobs_async() -> None:
+    """تشغيل النسخ الاحتياطي اليومي وتذكيرات CAPA في خيط خلفي مرة واحدة يومياً بدون تجميد شاشات المستخدمين."""
+    global _DAILY_JOBS_TRIGGERED_DATE
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    with _DAILY_JOBS_LOCK:
+        if _DAILY_JOBS_TRIGGERED_DATE == today_str:
+            return
+        _DAILY_JOBS_TRIGGERED_DATE = today_str
+
+    def _worker():
+        bg_conn = None
+        try:
+            bg_conn = get_conn()
+            try:
+                bk_cfg = get_backup_config(bg_conn)
+                if bk_cfg.get("auto_daily_backup", "1") == "1":
+                    create_full_zip_backup(conn=bg_conn, is_auto_daily=True)
+            except Exception as bk_ex:
+                sys_logger.warning(f"Auto daily ZIP backup skipped: {bk_ex}")
+            try:
+                run_automated_capa_reminders(bg_conn)
+            except Exception as rem_ex:
+                sys_logger.warning(f"Auto CAPA reminders skipped: {rem_ex}")
+        except Exception as bg_ex:
+            sys_logger.warning(f"Daily background jobs worker error: {bg_ex}")
+        finally:
+            if bg_conn is not None:
+                try:
+                    bg_conn.close()
+                except Exception:
+                    pass
+
+    threading.Thread(target=_worker, name="DailyQMSJobs", daemon=True).start()
 
 
 def _toggle_ui_lang() -> None:
@@ -66,16 +104,7 @@ def main():
 
         if not st.session_state.get("daily_background_jobs_checked"):
             st.session_state["daily_background_jobs_checked"] = True
-            try:
-                bk_cfg = get_backup_config(conn)
-                if bk_cfg.get("auto_daily_backup", "1") == "1":
-                    create_full_zip_backup(conn=conn, is_auto_daily=True)
-            except Exception as bk_ex:
-                sys_logger.warning(f"Auto daily ZIP backup skipped: {bk_ex}")
-            try:
-                run_automated_capa_reminders(conn)
-            except Exception as rem_ex:
-                sys_logger.warning(f"Auto CAPA reminders skipped: {rem_ex}")
+            _run_daily_background_jobs_async()
 
         user_role = str(user.get("role") or "auditor").lower().strip()
         role_ar = user.get("role_label") or ROLE_LABELS_AR.get(user_role, user_role)

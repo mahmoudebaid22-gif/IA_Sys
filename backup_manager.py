@@ -1,12 +1,14 @@
 import os
 import shutil
 import sqlite3
+import threading
 import zipfile
 from datetime import datetime
 from database import BASE_DIR, EVIDENCE_DIR, AUDITOR_DOCS_DIR, clear_db_cache, create_point_in_time_snapshot, get_db_path
 from logger_setup import sys_logger
 
 LOCAL_BACKUP_DIR = os.path.join(BASE_DIR, "backups", "full_archives")
+_BACKUP_LOCK = threading.Lock()
 
 
 def get_backup_config(conn) -> dict:
@@ -47,6 +49,20 @@ def create_full_zip_backup(conn=None, is_auto_daily: bool = False) -> dict:
     إنشاء نسخة احتياطية كاملة (قاعدة البيانات SQLite بأسلوب Online Backup + مجلد صور الأدلة evidence)
     داخل ملف ZIP مؤرخ، وحفظه محلياً وعلى مسار الشبكة إن وجد.
     """
+    if is_auto_daily:
+        acquired = _BACKUP_LOCK.acquire(blocking=False)
+        if not acquired:
+            return {"status": "skipped", "message": "عملية النسخ الاحتياطي التلقائي قيد التنفيذ حالياً."}
+    else:
+        _BACKUP_LOCK.acquire()
+
+    try:
+        return _create_full_zip_backup_impl(conn=conn, is_auto_daily=is_auto_daily)
+    finally:
+        _BACKUP_LOCK.release()
+
+
+def _create_full_zip_backup_impl(conn=None, is_auto_daily: bool = False) -> dict:
     os.makedirs(LOCAL_BACKUP_DIR, exist_ok=True)
     now = datetime.now()
 
