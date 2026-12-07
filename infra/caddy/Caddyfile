@@ -1,0 +1,31 @@
+# 100% Free Internal HTTPS Reverse Proxy for IA_Sys Enterprise Portal (Windows Native, No Docker)
+# Default binds strictly to localhost (127.0.0.1:8443) for safe local verification without admin/firewall changes.
+# When ready for internal LAN Pilot, replace `https://127.0.0.1:8443` with your internal hostname/IP (e.g. `https://audit.company.local`).
+
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://127.0.0.1:8443 {
+	tls internal
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	request_body {
+		max_size 20MB
+	}
+
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}

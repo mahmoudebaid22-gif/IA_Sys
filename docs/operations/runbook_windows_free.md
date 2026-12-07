@@ -88,17 +88,32 @@ cd E:\AuditSystem
 ---
 
 ## 4. خطة النسخ الاحتياطي والاستعادة الدورية (Backup & Restore Drill)
-1. **نسخ يومي مجدول (الساعة 02:00 صباحاً عبر Windows Task Scheduler):**
+1. **تسجيل الجدولة التلقائية في Windows Task Scheduler (يُشغّل عبر PowerShell بصلاحيات مسؤول إذا كانت سياسة الشركة تقيد `schtasks.exe`):**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\register_backup_task.ps1
+   ```
+   * يسجّل مهمتين تلقائيتين:
+     * `IA_Sys_Daily_PG_Backup` (يومياً 02:00 صباحاً): `pg_dump -Fc` + ملف بصمة `.sha256` في `E:\QMS_Backups`.
+     * `IA_Sys_Monthly_Restore_Drill` (يوم 1 من كل شهر 03:00 صباحاً): استعادة فعلية في `ia_sys_test` ومطابقة عدد الصفوف (18 جدولاً).
+2. **التشغيل اليدوي عند الحاجة:**
    ```powershell
    powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\backup_and_restore_drill.ps1
-   ```
-   * ينشئ نسخة مضغوطة `pg_dump -Fc` + ملف بصمة `.sha256` في `E:\QMS_Backups` (خارج المستودع).
-   * يُضاف نسخ متزامن لمجلد `STORAGE_LOCAL_DIR` إلى هارد ثانوي أو Network Share معزول.
-2. **اختبار استعادة دوري (إلزامي على قاعدة تجريبية معزولة مثل `ia_sys_test`):**
-   ```powershell
    powershell -ExecutionPolicy Bypass -File E:\AuditSystem\scripts\backup_and_restore_drill.ps1 -RestoreDrill
    ```
-   * ينفّذ `pg_dump` ← تصفير `public` schema في قاعدة التجربة المعزولة بصلاحيات `ia_user` المحدودة ← `pg_restore` ← مطابقة عدد الصفوف جدولاً بجدول (18 جدولاً).
+   * يُضاف نسخ متزامن لمجلد `STORAGE_LOCAL_DIR` إلى هارد ثانوي أو Network Share معزول.
+
+---
+
+## 4.1 تشغيل HTTPS الداخلي عبر Caddy (مجاني 100% بدون Docker)
+* ملف الإعداد: `infra/caddy/Caddyfile` (مضبوط افتراضياً على `https://127.0.0.1:8443` بشهادة `tls internal` وترويسات HSTS و`X-Frame-Options: DENY`).
+```powershell
+# التحقق من صحة الإعداد
+E:\Caddy\caddy.exe validate --config E:\AuditSystem\infra\caddy\Caddyfile
+
+# تشغيل البروكسي العكسي الآمن (HTTPS -> FastAPI 127.0.0.1:8000)
+E:\Caddy\caddy.exe run --config E:\AuditSystem\infra\caddy\Caddyfile
+```
+*(عند فتح البوابة لشبكة المصنع الداخلية LAN، يبدّل مسؤول الشبكة العنوان في `Caddyfile` إلى اسم/IP الخادم الداخلي فقط، مع إبقاء PostgreSQL محصوراً على `127.0.0.1:5432`.)*
 
 ---
 
