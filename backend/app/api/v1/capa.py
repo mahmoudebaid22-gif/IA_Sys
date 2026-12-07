@@ -6,6 +6,7 @@ from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, rec
 from backend.app.core.permissions import scope_allows
 from backend.app.models.entities import Audit, CapaAction
 from backend.app.schemas.common import CapaCreate, CapaOut, CapaUpdate
+from backend.app.services.outbox import enqueue_notification
 
 router = APIRouter(prefix="/capa-actions", tags=["capa"])
 
@@ -66,6 +67,15 @@ def create_capa(
         entity_type="capa",
         entity_id=capa.id,
         details={"action_number": capa.action_number},
+    )
+    enqueue_notification(
+        db,
+        organization_id=current_user.organization_id,
+        event_type="CAPA_CREATED",
+        recipient_email=current_user.email or "qms-alerts@example.local",
+        subject=f"CAPA Created: {capa.action_number}",
+        body_html=f"<p>Action {capa.action_number} registered for audit #{audit.id}.</p>",
+        idempotency_key=f"capa_created:{capa.id}",
     )
     db.commit()
     db.refresh(capa)

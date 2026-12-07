@@ -236,3 +236,11 @@ class StoredFileOut(BaseModel):
     sha256_checksum: str
     uploaded_by_user_id: int
     created_at: datetime
+
+
+class AuditReopenRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class LogoutResponse(BaseModel):
+    status: str = "revoked"

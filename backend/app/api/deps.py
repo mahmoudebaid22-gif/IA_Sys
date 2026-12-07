@@ -5,12 +5,13 @@ from typing import Callable, Generator
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.permissions import has_role_permission, scope_allows
 from backend.app.core.security import decode_access_token
 from backend.app.db.session import SessionLocal
-from backend.app.models.entities import AuditEvent, User
+from backend.app.models.entities import AuditEvent, RevokedToken, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -27,6 +28,7 @@ class AuthenticatedUser:
     is_active: bool
     allowed_factory_ids: tuple[int, ...]
     allowed_department_ids: tuple[int, ...]
+    token_jti: str = ""
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -47,8 +49,14 @@ def get_current_user(
         payload = decode_access_token(credentials.credentials)
         uid = int(payload["sub"])
         org_id = int(payload["org_id"])
+        jti = str(payload.get("jti") or "")
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token.")
+
+    if jti:
+        revoked = db.execute(select(RevokedToken.id).where(RevokedToken.jti == jti)).scalar_one_or_none()
+        if revoked is not None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session token has been revoked.")
 
     user = db.get(User, uid)
     if user is None or not user.is_active or int(user.organization_id) != org_id:
@@ -67,6 +75,7 @@ def get_current_user(
         is_active=user.is_active,
         allowed_factory_ids=fac_ids,
         allowed_department_ids=dept_ids,
+        token_jti=jti,
     )
 
 

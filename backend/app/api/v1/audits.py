@@ -3,16 +3,17 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, record_audit_event, require_permission
 from backend.app.core.permissions import scope_allows
-from backend.app.models.entities import Audit, AuditSignature, Department
+from backend.app.models.entities import Audit, AuditReopenLog, AuditSignature, Department
 from backend.app.schemas.common import (
     AuditCreate,
     AuditDraftUpdate,
     AuditOut,
+    AuditReopenRequest,
     AuditSignatureCreate,
     AuditSignatureOut,
 )
@@ -250,6 +251,56 @@ def close_audit(
         action="CLOSE_AUDIT",
         entity_type="audit",
         entity_id=audit.id,
+    )
+    db.commit()
+    db.refresh(audit)
+    return audit
+
+
+@router.post("/{audit_id}/reopen", response_model=AuditOut)
+def reopen_audit(
+    audit_id: int,
+    payload: AuditReopenRequest,
+    current_user: AuthenticatedUser = Depends(require_permission("audit.reopen")),
+    db: Session = Depends(get_db),
+):
+    """Controlled reopen: requires audit.reopen permission + reason, invalidates old signatures, and logs history."""
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+    if audit.status != "CLOSED":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only CLOSED audits can be reopened.")
+
+    prev_ver = int(audit.version)
+    db.add(
+        AuditReopenLog(
+            organization_id=audit.organization_id,
+            audit_id=audit.id,
+            reopened_by_user_id=current_user.id,
+            reason=payload.reason.strip(),
+            previous_version=prev_ver,
+        )
+    )
+    # Invalidate prior signatures so re-closing requires fresh verification & sign-off
+    db.execute(delete(AuditSignature).where(AuditSignature.audit_id == audit.id))
+    audit.status = "REOPENED"
+    audit.closed_at = None
+    audit.version = prev_ver + 1
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        action="REOPEN_AUDIT",
+        entity_type="audit",
+        entity_id=audit.id,
+        details={"previous_version": prev_ver, "reason": payload.reason.strip()},
     )
     db.commit()
     db.refresh(audit)

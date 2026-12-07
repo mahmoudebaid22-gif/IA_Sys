@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -43,6 +44,7 @@ def create_access_token(user_id: int, organization_id: int, role_key: str) -> st
         "sub": str(user_id),
         "org_id": int(organization_id),
         "role": str(role_key),
+        "jti": uuid.uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_token_expire_minutes)).timestamp()),
     }

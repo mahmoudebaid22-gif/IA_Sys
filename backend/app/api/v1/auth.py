@@ -4,8 +4,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, get_current_user, get_db, record_audit_event
 from backend.app.core.security import create_access_token, verify_secret
-from backend.app.models.entities import User
-from backend.app.schemas.common import LoginRequest, TokenResponse, UserProfileOut
+from backend.app.models.entities import RevokedToken, User
+from backend.app.schemas.common import LoginRequest, LogoutResponse, TokenResponse, UserProfileOut
 
 router = APIRouter(tags=["auth"])
 
@@ -49,3 +49,26 @@ def read_me(current_user: AuthenticatedUser = Depends(get_current_user)):
         allowed_factory_ids=list(current_user.allowed_factory_ids),
         allowed_department_ids=list(current_user.allowed_department_ids),
     )
+
+
+@router.post("/auth/logout", response_model=LogoutResponse)
+def logout(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.token_jti:
+        existing = db.execute(
+            select(RevokedToken.id).where(RevokedToken.jti == current_user.token_jti)
+        ).scalar_one_or_none()
+        if existing is None:
+            db.add(RevokedToken(jti=current_user.token_jti, user_id=current_user.id))
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        action="USER_LOGOUT",
+        entity_type="user",
+        entity_id=current_user.id,
+    )
+    db.commit()
+    return LogoutResponse(status="revoked")
