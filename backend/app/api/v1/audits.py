@@ -12,7 +12,7 @@ from backend.app.api.deps import (
     require_permission,
     user_in_scope,
 )
-from backend.app.models.entities import Audit, AuditPlan, AuditReopenLog, AuditSignature, Department
+from backend.app.models.entities import Audit, AuditPlan, AuditPlanItem, AuditReopenLog, AuditSignature, Department
 from backend.app.schemas.common import (
     AuditCreate,
     AuditDraftUpdate,
@@ -266,6 +266,15 @@ def close_audit(
         target_department_id=audit.department_id,
     )
     audit = transition_close_atomic(db, audit)
+    # Sync any linked distribution plan row to COMPLETED with actual_date
+    linked_items = (
+        db.execute(select(AuditPlanItem).where(AuditPlanItem.linked_audit_id == audit.id)).scalars().all()
+    )
+    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    for p_item in linked_items:
+        p_item.status = "COMPLETED"
+        if not p_item.actual_date:
+            p_item.actual_date = today_iso
     record_audit_event(
         db,
         organization_id=current_user.organization_id,

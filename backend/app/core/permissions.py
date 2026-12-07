@@ -22,6 +22,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "file.download",
         "data.export",
         "audit_log.view",
+        "qual.view",
+        "qual.manage",
     },
     "quality_manager": {
         "org.view",
@@ -38,6 +40,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "file.upload",
         "file.download",
         "data.export",
+        "qual.view",
+        "qual.manage",
     },
     "auditor": {
         "org.view",
@@ -51,6 +55,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "file.upload",
         "file.download",
         "data.export",
+        "qual.view",
     },
     "auditee": {
         "org.view",

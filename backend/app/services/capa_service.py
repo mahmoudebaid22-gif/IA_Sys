@@ -1,5 +1,7 @@
 """Centralized CAPA Lifecycle Service — foreign-key bound, history-preserving (never deletes CAPA history)."""
 
+from datetime import datetime, timezone
+
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -23,6 +25,8 @@ def create_capa_record(
     audit: Audit,
     action_number: str,
     description: str,
+    responsible_person: str = "",
+    due_date: str = "",
 ) -> CapaAction:
     capa = CapaAction(
         organization_id=audit.organization_id,
@@ -31,6 +35,9 @@ def create_capa_record(
         department_id=audit.department_id,
         action_number=action_number.strip(),
         description=description.strip(),
+        responsible_person=str(responsible_person or "").strip(),
+        due_date=str(due_date or "").strip(),
+        voe_status="PENDING",
         status="OPEN",
     )
     db.add(capa)
@@ -63,6 +70,10 @@ def update_capa_record(
     capa: CapaAction,
     root_cause: str | None = None,
     corrective_action: str | None = None,
+    responsible_person: str | None = None,
+    due_date: str | None = None,
+    voe_status: str | None = None,
+    voe_notes: str | None = None,
     new_status: str | None = None,
 ) -> CapaAction:
     if capa.status in ("CLOSED", "CANCELLED"):
@@ -70,6 +81,10 @@ def update_capa_record(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"CAPA in terminal status '{capa.status}' cannot be modified; history is preserved.",
         )
+
+    if voe_status is not None and voe_status in ("EFFECTIVE", "NOT_EFFECTIVE"):
+        if not has_role_permission(current_user.role_key, "capa.verify"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: capa.verify")
 
     if new_status is not None:
         if new_status not in ALLOWED_CAPA_TRANSITIONS.get(capa.status, set()):
@@ -94,8 +109,25 @@ def update_capa_record(
         capa.root_cause = root_cause
     if corrective_action is not None:
         capa.corrective_action = corrective_action
+    if responsible_person is not None:
+        capa.responsible_person = responsible_person.strip()
+    if due_date is not None:
+        capa.due_date = due_date.strip()
+    if voe_notes is not None:
+        capa.voe_notes = voe_notes.strip()
+    if voe_status is not None:
+        capa.voe_status = voe_status
+        if voe_status in ("EFFECTIVE", "NOT_EFFECTIVE"):
+            capa.voe_verified_by_user_id = current_user.id
+            capa.voe_verified_at = datetime.now(timezone.utc)
     if new_status is not None:
         capa.status = new_status
+        if new_status == "CLOSED":
+            capa.closed_at = datetime.now(timezone.utc)
+            if capa.voe_status == "PENDING":
+                capa.voe_status = "EFFECTIVE"
+                capa.voe_verified_by_user_id = current_user.id
+                capa.voe_verified_at = capa.closed_at
 
     record_audit_event(
         db,
@@ -104,7 +136,7 @@ def update_capa_record(
         action="UPDATE_CAPA",
         entity_type="capa",
         entity_id=capa.id,
-        details={"status": capa.status},
+        details={"status": capa.status, "voe_status": capa.voe_status, "due_date": capa.due_date},
     )
 
     if new_status == "CLOSED":

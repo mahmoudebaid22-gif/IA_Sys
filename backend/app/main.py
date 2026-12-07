@@ -75,6 +75,14 @@ def create_app() -> FastAPI:
     if frontend_dir.is_dir():
         app.mount("/portal", StaticFiles(directory=str(frontend_dir), html=True), name="portal")
 
+    vendor_dir = Path(__file__).resolve().parents[2] / "assets" / "vendor"
+    if vendor_dir.is_dir():
+        app.mount("/assets/vendor", StaticFiles(directory=str(vendor_dir)), name="assets_vendor")
+
+    fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+    if fonts_dir.is_dir():
+        app.mount("/assets/fonts", StaticFiles(directory=str(fonts_dir)), name="assets_fonts")
+
     return app
 
 

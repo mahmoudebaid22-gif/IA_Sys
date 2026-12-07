@@ -34,6 +34,8 @@ class Factory(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    name_en: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
 
 
@@ -45,7 +47,27 @@ class Department(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     factory_id: Mapped[int] = mapped_column(ForeignKey("factories.id"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    manager_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    manager_email: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+
+
+class ReferenceDocument(Base):
+    __tablename__ = "reference_documents"
+    __table_args__ = (
+        UniqueConstraint("factory_id", "department_id", "doc_code", name="uq_refdoc_dept_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    factory_id: Mapped[int] = mapped_column(ForeignKey("factories.id"), nullable=False, index=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), nullable=False, index=True)
+    doc_code: Mapped[str] = mapped_column(String(120), nullable=False)
+    doc_title: Mapped[str] = mapped_column(String(300), nullable=False)
+    issue_no: Mapped[str] = mapped_column(String(32), default="1", nullable=False)
+    rev_no: Mapped[str] = mapped_column(String(32), default="0", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class User(Base):
@@ -92,6 +114,25 @@ class AuditPlan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class AuditPlanItem(Base):
+    __tablename__ = "audit_plan_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("audit_plans.id"), nullable=False, index=True)
+    factory_id: Mapped[int] = mapped_column(ForeignKey("factories.id"), nullable=False, index=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), nullable=False, index=True)
+    auditor_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    auditor_dept: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    audit_number: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    planned_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    actual_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="PLANNED", nullable=False)
+    linked_audit_id: Mapped[int | None] = mapped_column(ForeignKey("audits.id"), nullable=True, index=True)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class Audit(Base):
     __tablename__ = "audits"
 
@@ -135,7 +176,14 @@ class CapaAction(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     root_cause: Mapped[str] = mapped_column(Text, default="", nullable=False)
     corrective_action: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    responsible_person: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    due_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    voe_status: Mapped[str] = mapped_column(String(32), default="PENDING", nullable=False)
+    voe_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    voe_verified_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    voe_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="OPEN", nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -249,3 +297,43 @@ class NotificationOutbox(Base):
     last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Auditor(Base):
+    __tablename__ = "auditors"
+    __table_args__ = (UniqueConstraint("organization_id", "full_name", name="uq_auditor_org_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    factory_id: Mapped[int | None] = mapped_column(ForeignKey("factories.id"), nullable=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    emp_code: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    job_title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    auditor_dept: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    team_role: Mapped[str] = mapped_column(String(64), default="عضو", nullable=False)
+    qualification_degree: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    approval_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    audit_scopes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    qualification_status: Mapped[str] = mapped_column(String(64), default="مؤهل", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    certificates: Mapped[list["AuditorCertificate"]] = relationship(
+        back_populates="auditor", cascade="all, delete-orphan", order_by="AuditorCertificate.id.desc()"
+    )
+
+
+class AuditorCertificate(Base):
+    __tablename__ = "auditor_certificates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    auditor_id: Mapped[int] = mapped_column(ForeignKey("auditors.id"), nullable=False, index=True)
+    cert_title: Mapped[str] = mapped_column(String(300), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    issue_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    expiry_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    stored_file_id: Mapped[int | None] = mapped_column(ForeignKey("stored_files.id"), nullable=True, index=True)
+    uploaded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    auditor: Mapped["Auditor"] = relationship(back_populates="certificates")

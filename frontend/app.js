@@ -2,6 +2,20 @@
   let token = sessionStorage.getItem("ia_jwt") || "";
   let currentLang = "ar";
   let currentUser = null;
+  let cachedFactories = [];
+  let cachedDepartments = [];
+  let cachedRefDocs = [];
+  let cachedTemplates = [];
+  let cachedAudits = [];
+  let cachedCapas = [];
+  let activePlanForItems = null;
+  let activeExecAudit = null;
+  let activeAuditorForCerts = null;
+  let lastDashboardData = null;
+  let dashCharts = {};
+
+  const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+  const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   const I18N = {
     ar: {
@@ -10,16 +24,21 @@
       logout: "تسجيل الخروج",
       loginHeading: "تسجيل الدخول المؤسسي",
       loginBtn: "دخول",
+      tabDashboard: "لوحة المؤشرات",
+      tabMaster: "البيانات المرجعية",
       tabAudits: "المراجعات",
       tabPlans: "خطط التوزيع",
       tabChecklists: "قوائم الفحص",
       tabCapa: "الإجراءات التصحيحية (CAPA)",
+      tabQualifications: "تأهيل المراجعين",
       tabFiles: "الأدلة والمرفقات",
       tabUsers: "المستخدمون",
       tabEvents: "سجل التدقيق",
       mgmtReview: "تقرير مراجعة الإدارة (A4)",
       exportCsv: "تصدير CSV",
+      allLabel: "الكل",
       kpis: ["إجمالي الخطط", "الخطط المعتمدة", "إجمالي المراجعات", "المراجعات المغلقة", "CAPA مفتوحة", "نسبة الإنجاز %"],
+      dashKpis: ["معدل إغلاق الخطة", "مؤشر المطابقة الفنية", "حالات عدم المطابقة & CAPA", "اعتماد الخطط الربعية", "اكتمال التوقيعات الرقمية"],
     },
     en: {
       title: "Internal Audit Platform — Enterprise Portal",
@@ -27,23 +46,36 @@
       logout: "Logout",
       loginHeading: "Enterprise Sign In",
       loginBtn: "Sign In",
+      tabDashboard: "Executive Dashboard",
+      tabMaster: "Master Data",
       tabAudits: "Audits",
       tabPlans: "Audit Plans",
       tabChecklists: "Checklists",
       tabCapa: "CAPA Actions",
+      tabQualifications: "Auditor Qualifications",
       tabFiles: "Evidence Files",
       tabUsers: "Users",
       tabEvents: "Audit Log",
       mgmtReview: "Management Review (A4)",
       exportCsv: "Export CSV",
+      allLabel: "All",
       kpis: ["Total Plans", "Approved Plans", "Total Audits", "Closed Audits", "Open CAPAs", "Completion %"],
+      dashKpis: ["Audit Closure Rate", "ISO Compliance Rate", "Non-Conformities & CAPA", "Approved Plans", "Digital Signatures"],
     },
   };
 
   const $ = (id) => document.getElementById(id);
 
   function showMsg(text, isError = false) {
+    const isLoginVisible = !$("login-view").classList.contains("hidden");
     const box = $("global-msg");
+    if (isLoginVisible && $("login-msg-slot")) {
+      const slot = $("login-msg-slot");
+      slot.textContent = text;
+      slot.className = "msg " + (isError ? "msg-err" : "msg-ok");
+      slot.classList.remove("hidden");
+      return;
+    }
     box.textContent = text;
     box.className = "msg " + (isError ? "msg-err" : "msg-ok");
     box.classList.remove("hidden");
@@ -51,6 +83,40 @@
 
   function clearMsg() {
     $("global-msg").classList.add("hidden");
+    if ($("login-msg-slot")) $("login-msg-slot").classList.add("hidden");
+  }
+
+  let currentTheme = localStorage.getItem("ia_theme") || "light";
+  function applyTheme() {
+    document.documentElement.classList.toggle("dark", currentTheme === "dark");
+    const btn = $("theme-toggle");
+    if (btn) {
+      btn.textContent = currentTheme === "dark"
+        ? (currentLang === "ar" ? "☀️ الوضع المضيء" : "☀️ Light Mode")
+        : (currentLang === "ar" ? "🌙 الوضع المظلم" : "🌙 Dark Mode");
+    }
+    if (lastDashboardData) renderExecutiveCharts(lastDashboardData);
+  }
+
+  const TAB_HEADERS = {
+    dashboard: { ar: ["لوحة المؤشرات التنفيذية والتحليلية", "Executive Analytics & KPIs"], en: ["Executive Analytics Dashboard", "Executive Analytics & KPIs"] },
+    plans: { ar: ["خطط التوزيع الربعية والجدول التفصيلي", "Quarterly Audit Plans (F01)"], en: ["Quarterly Audit Plans & Schedule", "Audit Plans (F01)"] },
+    audits: { ar: ["المراجعات وشاشة التنفيذ الموحّدة", "Audit Execution & Signatures"], en: ["Audits & Unified Execution", "Execution & Signatures"] },
+    checklists: { ar: ["قوالب وبنود قوائم الفحص الميداني", "ISO 9001 Checklists"], en: ["Checklist Templates & Items", "ISO 9001 Checklists"] },
+    capa: { ar: ["سجل الإجراءات التصحيحية والتحقق من الفعالية", "CAPA & VoE Tracking"], en: ["Corrective Actions & VoE", "CAPA & VoE Tracking"] },
+    qualifications: { ar: ["وحدة تأهيل المراجعين الداخليين والشهادات", "ISO 19011 Qualifications"], en: ["Auditor Qualifications & Certs", "ISO 19011 Qualifications"] },
+    master: { ar: ["البيانات المرجعية (المصانع والإدارات والوثائق)", "Master Reference Data"], en: ["Master Data Management", "Master Reference Data"] },
+    files: { ar: ["الأدلة والمرفقات الآمنة", "Secure Evidence Vault"], en: ["Evidence Files & Attachments", "Secure Evidence Vault"] },
+    users: { ar: ["إدارة المستخدمين والأدوار والنطاق المؤسسي", "RBAC & Scope Governance"], en: ["Users, Roles & Scopes", "RBAC & Scope Governance"] },
+    events: { ar: ["سجل التدقيق المركزي وصندوق الإشعارات", "Audit Trail & Outbox"], en: ["Central Audit Log & Outbox", "Audit Trail & Outbox"] },
+  };
+
+  function setTabLabel(id, text) {
+    const el = $(id);
+    if (!el) return;
+    const sp = el.querySelector("span");
+    if (sp) sp.textContent = text;
+    else el.textContent = text;
   }
 
   async function apiFetch(path, options = {}, isFormData = false) {
@@ -86,15 +152,19 @@
     $("logout-btn").textContent = t.logout;
     $("login-heading").textContent = t.loginHeading;
     $("login-submit").textContent = t.loginBtn;
-    $("tab-audits").textContent = t.tabAudits;
-    $("tab-plans").textContent = t.tabPlans;
-    $("tab-checklists").textContent = t.tabChecklists;
-    $("tab-capa").textContent = t.tabCapa;
-    $("tab-files").textContent = t.tabFiles;
-    $("tab-users").textContent = t.tabUsers;
-    $("tab-events").textContent = t.tabEvents;
+    setTabLabel("tab-dashboard", t.tabDashboard);
+    setTabLabel("tab-master", t.tabMaster);
+    setTabLabel("tab-audits", t.tabAudits);
+    setTabLabel("tab-plans", t.tabPlans);
+    setTabLabel("tab-checklists", t.tabChecklists);
+    setTabLabel("tab-capa", t.tabCapa);
+    setTabLabel("tab-qualifications", t.tabQualifications);
+    setTabLabel("tab-files", t.tabFiles);
+    setTabLabel("tab-users", t.tabUsers);
+    setTabLabel("tab-events", t.tabEvents);
     $("mgmt-review-btn").textContent = t.mgmtReview;
     $("export-csv-btn").textContent = t.exportCsv;
+    applyTheme();
   }
 
   function showLogin() {
@@ -127,20 +197,561 @@
     });
   }
 
+  function fillSelectWithAll(selEl, items, valKey, labelFn, preserveVal = true) {
+    const prev = preserveVal ? selEl.value : "";
+    selEl.innerHTML = "";
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = I18N[currentLang].allLabel;
+    selEl.appendChild(allOpt);
+    items.forEach((it) => {
+      const opt = document.createElement("option");
+      opt.value = String(it[valKey]);
+      opt.textContent = labelFn(it);
+      selEl.appendChild(opt);
+    });
+    if (preserveVal && [...selEl.options].some((o) => o.value === prev)) {
+      selEl.value = prev;
+    }
+  }
+
+  function syncDocDeptOptions(facSelectId, deptSelectId, includeAll = false) {
+    const fid = $(facSelectId).value;
+    const filtered = fid ? cachedDepartments.filter((d) => String(d.factory_id) === String(fid)) : cachedDepartments;
+    if (includeAll) {
+      fillSelectWithAll($(deptSelectId), filtered, "id", (d) => d.name, true);
+    } else {
+      fillSelect($(deptSelectId), filtered, "id", (d) => d.name);
+    }
+  }
+
   async function loadMasterDropdowns() {
-    const [facs, depts] = await Promise.all([
+    const [facs, depts, docs] = await Promise.all([
       (await apiFetch("/api/v1/factories")).json(),
       (await apiFetch("/api/v1/departments")).json(),
+      (await apiFetch("/api/v1/reference-documents")).json(),
     ]);
+    cachedFactories = facs;
+    cachedDepartments = depts;
+    cachedRefDocs = docs;
     fillSelect($("audit-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("plan-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("file-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("tpl-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("u-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("m-dept-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("m-doc-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelectWithAll($("aud-factory"), facs, "id", (f) => `${f.code} - ${f.name}`, true);
+    fillSelectWithAll($("m-dept-filter-fac"), facs, "id", (f) => `${f.code} - ${f.name}`, true);
+    fillSelectWithAll($("m-doc-filter-fac"), facs, "id", (f) => `${f.code} - ${f.name}`, true);
+
     fillSelect($("audit-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
     fillSelect($("file-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
     fillSelect($("tpl-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
     fillSelect($("u-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
+    syncDocDeptOptions("m-doc-factory", "m-doc-dept", false);
+    syncDocDeptOptions("m-doc-filter-fac", "m-doc-filter-dept", true);
+  }
+
+  function destroyChart(key) {
+    if (dashCharts[key]) {
+      try { dashCharts[key].destroy(); } catch (_) {}
+      delete dashCharts[key];
+    }
+  }
+
+  function renderExecutiveCharts(data) {
+    if (typeof Chart === "undefined") return;
+    const months = currentLang === "ar" ? MONTHS_AR : MONTHS_EN;
+    const isDark = document.documentElement.classList.contains("dark");
+    const tickColor = isDark ? "#CBD5E1" : "#475569";
+    const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(148, 163, 184, 0.22)";
+
+    // 1. Monthly Audits ONLY (Bar)
+    destroyChart("trend");
+    const trendEl = $("chart-monthly-trend");
+    if (trendEl) {
+      dashCharts.trend = new Chart(trendEl.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: months,
+          datasets: [
+            {
+              label: currentLang === "ar" ? "عدد المراجعات" : "Audits",
+              data: data.monthly_trend.map((p) => p.audits_count),
+              backgroundColor: "rgba(24, 59, 99, 0.85)",
+              borderRadius: 5,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+          },
+        },
+      });
+    }
+
+    // 2. Monthly Non-Conformities ONLY (Line Chart connecting ONLY values > 0 via spanGaps)
+    destroyChart("ncTrend");
+    const ncTrendEl = $("chart-monthly-nc");
+    if (ncTrendEl) {
+      const ncSeries = data.monthly_trend.map((p) => (p.nc_count > 0 ? p.nc_count : null));
+      dashCharts.ncTrend = new Chart(ncTrendEl.getContext("2d"), {
+        type: "line",
+        data: {
+          labels: months,
+          datasets: [
+            {
+              label: currentLang === "ar" ? "حالات عدم المطابقة (NC)" : "Non-Conformities (NC)",
+              data: ncSeries,
+              spanGaps: true,
+              borderColor: "#dc2626",
+              backgroundColor: "rgba(220, 38, 38, 0.15)",
+              borderWidth: 3,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 5,
+              pointHoverRadius: 7,
+              pointBackgroundColor: "#dc2626",
+              pointBorderColor: "#ffffff",
+              pointBorderWidth: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+          },
+        },
+      });
+    }
+
+    // 3. Non-Compliant ONLY by Department (Horizontal Bar)
+    destroyChart("dept");
+    const deptEl = $("chart-dept-compliance");
+    if (deptEl) {
+      const ncDepts = (data.by_department || []).filter((r) => r.non_compliant_count > 0);
+      dashCharts.dept = new Chart(deptEl.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: ncDepts.length ? ncDepts.map((r) => r.department_name) : [currentLang === "ar" ? "لا توجد حالات عدم مطابقة" : "No Non-Conformities"],
+          datasets: [
+            {
+              label: currentLang === "ar" ? "غير مطابق (NC)" : "Non-Compliant",
+              data: ncDepts.length ? ncDepts.map((r) => r.non_compliant_count) : [0],
+              backgroundColor: "#dc2626",
+              borderRadius: 4,
+            },
+          ],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+            y: { ticks: { color: tickColor }, grid: { display: false } },
+          },
+        },
+      });
+    }
+
+    // 4. Auditor Contribution Doughnut (Real Auditor Names from audit_plan_items)
+    destroyChart("auditors");
+    const audEl = $("chart-auditor-contrib");
+    if (audEl) {
+      const audRows = data.by_auditor || [];
+      const audPalette = ["#183b63", "#059669", "#0284c7", "#d97706", "#7c3aed", "#dc2626", "#0d9488", "#4f46e5"];
+      dashCharts.auditors = new Chart(audEl.getContext("2d"), {
+        type: "doughnut",
+        data: {
+          labels: audRows.length
+            ? audRows.map((a) => `${a.auditor_name} (${a.audits_count} — ${a.share_pct}%)`)
+            : [currentLang === "ar" ? "لا توجد بيانات مراجعين" : "No Auditor Data"],
+          datasets: [{
+            data: audRows.length ? audRows.map((a) => a.audits_count) : [1],
+            backgroundColor: audRows.length
+              ? audRows.map((_, i) => audPalette[i % audPalette.length])
+              : ["#e2e8f0"],
+            borderWidth: 2,
+            borderColor: isDark ? "#111827" : "#ffffff",
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: "58%",
+          plugins: {
+            legend: { position: "bottom", labels: { color: tickColor, boxWidth: 12, padding: 10 } },
+          },
+        },
+      });
+    }
+
+    // 5. Top NC Clauses Bar
+    destroyChart("clauses");
+    const clausesEl = $("chart-top-clauses");
+    if (clausesEl) {
+      const topC = data.top_nc_clauses || [];
+      dashCharts.clauses = new Chart(clausesEl.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: topC.length ? topC.map((c) => c.clause_ref) : [currentLang === "ar" ? "لا توجد حالات عدم مطابقة" : "No NCs"],
+          datasets: [{
+            label: currentLang === "ar" ? "تكرار عدم المطابقة" : "NC Count",
+            data: topC.length ? topC.map((c) => c.nc_count) : [0],
+            backgroundColor: "#dc2626",
+            borderRadius: 4,
+          }],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+            y: { ticks: { color: tickColor }, grid: { display: false } },
+          },
+        },
+      });
+    }
+  }
+
+  function renderDashboardMatrix() {
+    const tb = $("dash-matrix-tbody");
+    tb.innerHTML = "";
+    const rows = (lastDashboardData && lastDashboardData.audit_matrix) || [];
+    const q = ($("dash-matrix-search").value || "").trim().toLowerCase();
+    const filtered = q
+      ? rows.filter((r) =>
+          `${r.audit_number} ${r.factory_name} ${r.department_name} ${r.status} ${r.year} ${r.quarter}`.toLowerCase().includes(q)
+        )
+      : rows;
+    if (!filtered.length) {
+      const tr = document.createElement("tr");
+      const td = cell(currentLang === "ar" ? "لا توجد مراجعات مطابقة للفلاتر" : "No matching audits");
+      td.colSpan = 9;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    filtered.forEach((r, idx) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        cell(idx + 1),
+        cell(r.audit_number),
+        cell(r.factory_name),
+        cell(r.department_name),
+        cell(`${r.year} ${r.quarter}`),
+        cell(`${r.signatures_count} / 3`),
+        cell(r.nc_count),
+        cell(r.open_capas_count)
+      );
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (r.status === "CLOSED" ? "badge-ok" : r.status === "IN_PROGRESS" ? "badge-warn" : "");
+      badge.textContent = r.status;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+      tb.appendChild(tr);
+    });
+  }
+
+  async function loadExecutiveDashboard() {
+    const params = new URLSearchParams();
+    if ($("dash-filter-factory").value) params.set("factory_id", $("dash-filter-factory").value);
+    if ($("dash-filter-dept").value) params.set("department_id", $("dash-filter-dept").value);
+    if ($("dash-filter-year").value) params.set("year", $("dash-filter-year").value);
+    if ($("dash-filter-quarter").value) params.set("quarter", $("dash-filter-quarter").value);
+    if ($("dash-filter-status").value) params.set("audit_status", $("dash-filter-status").value);
+
+    const qs = params.toString();
+    const data = await (await apiFetch(`/api/v1/reports/dashboard${qs ? "?" + qs : ""}`)).json();
+    lastDashboardData = data;
+
+    // Populate filter dropdowns while preserving current selections
+    fillSelectWithAll($("dash-filter-factory"), data.filter_options.factories, "id", (f) => `${f.code} - ${f.name}`, true);
+    const selectedFac = $("dash-filter-factory").value;
+    const deptOpts = selectedFac
+      ? data.filter_options.departments.filter((d) => String(d.factory_id) === String(selectedFac))
+      : data.filter_options.departments;
+    fillSelectWithAll($("dash-filter-dept"), deptOpts, "id", (d) => d.name, true);
+    fillSelectWithAll(
+      $("dash-filter-year"),
+      data.filter_options.years.map((y) => ({ id: y, label: String(y) })),
+      "id",
+      (x) => x.label,
+      true
+    );
+
+    // Render 5 Executive KPI cards
+    const k = data.kpis;
+    const kTitles = I18N[currentLang].dashKpis;
+    const cards = [
+      { title: kTitles[0], val: `${k.audit_closure_pct}%`, sub: `${k.closed_audits} / ${k.total_audits}` },
+      { title: kTitles[1], val: `${k.compliance_pct}%`, sub: `${k.compliant_responses} / ${k.compliant_responses + k.non_compliant_responses}` },
+      { title: kTitles[2], val: `${k.non_compliant_responses}`, sub: `CAPA: ${k.open_capas} open / ${k.closed_capas} closed` },
+      { title: kTitles[3], val: `${k.approved_plans} / ${k.total_plans}`, sub: `CAPA Closure: ${k.capa_closure_pct}%` },
+      { title: kTitles[4], val: `${k.signature_completion_pct}%`, sub: `${k.total_signatures} / ${k.expected_signatures}` },
+    ];
+    const dGrid = $("dash-kpi-grid");
+    dGrid.innerHTML = "";
+    cards.forEach((c) => {
+      const box = document.createElement("div");
+      box.className = "kpi-box";
+      const l = document.createElement("div");
+      l.className = "kpi-label";
+      l.textContent = c.title;
+      const v = document.createElement("div");
+      v.className = "kpi-val";
+      v.textContent = c.val;
+      const s = document.createElement("div");
+      s.className = "kpi-sub";
+      s.textContent = c.sub;
+      box.append(l, v, s);
+      dGrid.appendChild(box);
+    });
+
+    // Render 4 Executive Synthesis cards
+    const topDept = (data.by_department || []).find((d) => d.non_compliant_count > 0);
+    const topClause = (data.top_nc_clauses || [])[0];
+    const synthItems = currentLang === "ar"
+      ? [
+          { t: "الموقف التنفيذي للخطة", b: `تم إغلاق ${k.closed_audits} من أصل ${k.total_audits} مراجعة بنسبة ${k.audit_closure_pct}% (${k.approved_plans} خطط معتمدة).` },
+          { t: "الإدارة الأعلى ملاحظات", b: topDept ? `${topDept.department_name} (${topDept.non_compliant_count} عدم مطابقة، مطابقة ${topDept.compliance_pct}%).` : "لا توجد حالات عدم مطابقة مسجلة في النطاق الحالي." },
+          { t: "أكثر البنود تأثراً", b: topClause ? `البند ${topClause.clause_ref} بتكرار (${topClause.nc_count}) حالة عدم مطابقة.` : "لا توجد بنود مخالفة مسجلة." },
+          { t: "موقف CAPA والتوقيعات", b: `إغلاق CAPA: ${k.capa_closure_pct}% (${k.open_capas} مفتوحة) | اكتمال التوقيعات: ${k.signature_completion_pct}%.` },
+        ]
+      : [
+          { t: "Plan Execution Status", b: `Closed ${k.closed_audits}/${k.total_audits} audits (${k.audit_closure_pct}%), ${k.approved_plans} approved plans.` },
+          { t: "Top NC Department", b: topDept ? `${topDept.department_name} (${topDept.non_compliant_count} NCs, ${topDept.compliance_pct}% compliant).` : "No non-conformities recorded in current scope." },
+          { t: "Top Affected Clause", b: topClause ? `Clause ${topClause.clause_ref} (${topClause.nc_count} NCs).` : "No non-compliant clauses recorded." },
+          { t: "CAPA & Signatures", b: `CAPA Closure: ${k.capa_closure_pct}% (${k.open_capas} open) | Signatures: ${k.signature_completion_pct}%.` },
+        ];
+    const sGrid = $("dash-synthesis-grid");
+    sGrid.innerHTML = "";
+    synthItems.forEach((it) => {
+      const card = document.createElement("div");
+      card.className = "synth-card";
+      const tt = document.createElement("div");
+      tt.className = "synth-title";
+      tt.textContent = it.t;
+      const bb = document.createElement("div");
+      bb.className = "synth-body";
+      bb.textContent = it.b;
+      card.append(tt, bb);
+      sGrid.appendChild(card);
+    });
+
+    renderExecutiveCharts(data);
+    renderDashboardMatrix();
+  }
+
+  function renderMasterTables() {
+    const canManage = currentUser && currentUser.role_key === "admin";
+    const facMap = {};
+    cachedFactories.forEach((f) => { facMap[f.id] = f; });
+    const deptMap = {};
+    cachedDepartments.forEach((d) => { deptMap[d.id] = d; });
+
+    // 1. Factories Table
+    const fTb = $("master-factories-tbody");
+    fTb.innerHTML = "";
+    cachedFactories.forEach((f) => {
+      const dCnt = cachedDepartments.filter((d) => d.factory_id === f.id).length;
+      const docCnt = cachedRefDocs.filter((x) => x.factory_id === f.id).length;
+      const tr = document.createElement("tr");
+      tr.append(cell(f.id), cell(f.code), cell(f.name), cell(f.name_en || "—"), cell(dCnt), cell(docCnt));
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (f.status === "active" ? "badge-ok" : "badge-err");
+      badge.textContent = f.status;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+
+      const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      if (canManage) {
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-sec btn-sm";
+        editBtn.textContent = "تعديل";
+        editBtn.onclick = async () => {
+          const newName = window.prompt("اسم المصنع بالعربية:", f.name);
+          if (!newName || !newName.trim()) return;
+          const newEn = window.prompt("الاسم بالإنجليزية:", f.name_en || "");
+          try {
+            await apiFetch(`/api/v1/factories/${f.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ name: newName.trim(), name_en: (newEn || "").trim() }),
+            });
+            showMsg(`Updated factory #${f.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        const togBtn = document.createElement("button");
+        togBtn.className = f.status === "active" ? "btn btn-warn btn-sm" : "btn btn-ok btn-sm";
+        togBtn.textContent = f.status === "active" ? "تعطيل" : "تفعيل";
+        togBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/factories/${f.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: f.status === "active" ? "inactive" : "active" }),
+            });
+            showMsg(`Toggled factory #${f.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.append(editBtn, togBtn);
+      } else {
+        actTd.textContent = "—";
+      }
+      tr.appendChild(actTd);
+      fTb.appendChild(tr);
+    });
+
+    // 2. Departments Table
+    const dFilterFac = $("m-dept-filter-fac").value;
+    const dRows = dFilterFac
+      ? cachedDepartments.filter((d) => String(d.factory_id) === String(dFilterFac))
+      : cachedDepartments;
+    const dTb = $("master-depts-tbody");
+    dTb.innerHTML = "";
+    dRows.forEach((d) => {
+      const tr = document.createElement("tr");
+      const fName = facMap[d.factory_id] ? facMap[d.factory_id].name : `F#${d.factory_id}`;
+      tr.append(cell(d.id), cell(fName), cell(d.name), cell(d.manager_name || "—"), cell(d.manager_email || "—"));
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (d.status === "active" ? "badge-ok" : "badge-err");
+      badge.textContent = d.status;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+
+      const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      if (canManage) {
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-sec btn-sm";
+        editBtn.textContent = "تعديل";
+        editBtn.onclick = async () => {
+          const newName = window.prompt("اسم الإدارة:", d.name);
+          if (!newName || !newName.trim()) return;
+          const newMgr = window.prompt("مدير الإدارة:", d.manager_name || "");
+          const newMail = window.prompt("البريد الإلكتروني:", d.manager_email || "");
+          try {
+            await apiFetch(`/api/v1/departments/${d.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                name: newName.trim(),
+                manager_name: (newMgr || "").trim(),
+                manager_email: (newMail || "").trim(),
+              }),
+            });
+            showMsg(`Updated department #${d.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        const togBtn = document.createElement("button");
+        togBtn.className = d.status === "active" ? "btn btn-warn btn-sm" : "btn btn-ok btn-sm";
+        togBtn.textContent = d.status === "active" ? "تعطيل" : "تفعيل";
+        togBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/departments/${d.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: d.status === "active" ? "inactive" : "active" }),
+            });
+            showMsg(`Toggled department #${d.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.append(editBtn, togBtn);
+      } else {
+        actTd.textContent = "—";
+      }
+      tr.appendChild(actTd);
+      dTb.appendChild(tr);
+    });
+
+    // 3. Reference Documents Table
+    const docFacFilter = $("m-doc-filter-fac").value;
+    const docDeptFilter = $("m-doc-filter-dept").value;
+    const docRows = cachedRefDocs.filter((x) => {
+      if (docFacFilter && String(x.factory_id) !== String(docFacFilter)) return false;
+      if (docDeptFilter && String(x.department_id) !== String(docDeptFilter)) return false;
+      return true;
+    });
+    const docTb = $("master-docs-tbody");
+    docTb.innerHTML = "";
+    docRows.forEach((doc) => {
+      const tr = document.createElement("tr");
+      const fName = facMap[doc.factory_id] ? facMap[doc.factory_id].name : `F#${doc.factory_id}`;
+      const dName = deptMap[doc.department_id] ? deptMap[doc.department_id].name : `D#${doc.department_id}`;
+      tr.append(
+        cell(doc.id),
+        cell(fName),
+        cell(dName),
+        cell(doc.doc_code),
+        cell(doc.doc_title),
+        cell(`Issue ${doc.issue_no} / Rev ${doc.rev_no}`)
+      );
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (doc.status === "active" ? "badge-ok" : "badge-err");
+      badge.textContent = doc.status;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+
+      const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      if (canManage) {
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-sec btn-sm";
+        editBtn.textContent = "تعديل";
+        editBtn.onclick = async () => {
+          const newTitle = window.prompt("عنوان الوثيقة:", doc.doc_title);
+          if (!newTitle || !newTitle.trim()) return;
+          const newRev = window.prompt("رقم التعديل (Rev):", doc.rev_no || "0");
+          try {
+            await apiFetch(`/api/v1/reference-documents/${doc.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ doc_title: newTitle.trim(), rev_no: (newRev || "0").trim() }),
+            });
+            showMsg(`Updated document #${doc.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-err btn-sm";
+        delBtn.textContent = "حذف";
+        delBtn.onclick = async () => {
+          if (!window.confirm(`حذف الوثيقة ${doc.doc_code}؟`)) return;
+          try {
+            await apiFetch(`/api/v1/reference-documents/${doc.id}`, { method: "DELETE" });
+            showMsg(`Deleted document #${doc.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.append(editBtn, delBtn);
+      } else {
+        actTd.textContent = "—";
+      }
+      tr.appendChild(actTd);
+      docTb.appendChild(tr);
+    });
   }
 
   async function loadDashboard() {
@@ -176,7 +787,8 @@
     });
 
     await loadMasterDropdowns();
-    await Promise.all([loadAudits(), loadPlans(), loadChecklists(), loadCapas(), loadFiles(), loadUsers(), loadEvents()]);
+    renderMasterTables();
+    await Promise.all([loadExecutiveDashboard(), loadAudits(), loadPlans(), loadChecklists(), loadCapas(), loadQualifications(), loadFiles(), loadUsers(), loadEvents()]);
   }
 
   async function openPrintableHtml(urlPath) {
@@ -188,8 +800,272 @@
     } catch (e) { showMsg(e.message, true); }
   }
 
+  function switchToTab(tabName) {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      const isAct = b.dataset.tab === tabName;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", isAct ? "true" : "false");
+    });
+    ["dashboard", "master", "audits", "plans", "checklists", "capa", "qualifications", "files", "users", "events"].forEach((name) => {
+      $(`panel-${name}`).classList.toggle("hidden", name !== tabName);
+    });
+    const meta = TAB_HEADERS[tabName];
+    if (meta && $("ws-page-title") && $("ws-page-badge")) {
+      const pair = meta[currentLang] || meta.ar;
+      $("ws-page-title").textContent = pair[0];
+      $("ws-page-badge").textContent = pair[1];
+    }
+  }
+
+  async function openPlanItems(plan) {
+    activePlanForItems = plan;
+    const fac = cachedFactories.find((f) => f.id === plan.factory_id);
+    $("plan-items-title").textContent = `صفوف خطة التوزيع — ${fac ? fac.name : "F#" + plan.factory_id} (${plan.year} ${plan.quarter}) [${plan.status}]`;
+    const planDepts = cachedDepartments.filter((d) => d.factory_id === plan.factory_id);
+    fillSelect($("pi-dept"), planDepts, "id", (d) => d.name);
+    $("plan-items-section").classList.remove("hidden");
+    await loadPlanItems();
+  }
+
+  async function loadPlanItems() {
+    if (!activePlanForItems) return;
+    const items = await (await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items`)).json();
+    const deptMap = {};
+    cachedDepartments.forEach((d) => { deptMap[d.id] = d.name; });
+    const tb = $("plan-items-tbody");
+    tb.innerHTML = "";
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = cell("لا توجد صفوف مسجلة في هذه الخطة بعد.");
+      td.colSpan = 8;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    items.forEach((it) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        cell(it.id),
+        cell(deptMap[it.department_id] || `D#${it.department_id}`),
+        cell(it.auditor_name || "—"),
+        cell(it.audit_number || "—"),
+        cell(it.planned_date || "—"),
+        cell(it.actual_date || "—")
+      );
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (it.status === "COMPLETED" ? "badge-ok" : it.status === "IN_PROGRESS" ? "badge-warn" : "");
+      badge.textContent = it.status;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+
+      const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      actTd.style.flexWrap = "wrap";
+
+      if (it.linked_audit_id) {
+        const openBtn = document.createElement("button");
+        openBtn.className = "btn btn-ok btn-sm";
+        openBtn.textContent = `فتح التنفيذ (#${it.linked_audit_id})`;
+        openBtn.onclick = async () => {
+          switchToTab("audits");
+          await openAuditWorkspace(it.linked_audit_id);
+        };
+        actTd.appendChild(openBtn);
+      } else {
+        const startBtn = document.createElement("button");
+        startBtn.className = "btn btn-sm";
+        startBtn.textContent = "بدء المراجعة";
+        startBtn.onclick = async () => {
+          try {
+            const created = await (
+              await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items/${it.id}/start-audit`, { method: "POST" })
+            ).json();
+            showMsg(`تم إنشاء المراجعة #${created.id} من صف الخطة`);
+            await loadDashboard();
+            await loadPlanItems();
+            switchToTab("audits");
+            await openAuditWorkspace(created.id);
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(startBtn);
+
+        if (activePlanForItems.status !== "APPROVED") {
+          const delBtn = document.createElement("button");
+          delBtn.className = "btn btn-err btn-sm";
+          delBtn.textContent = "حذف";
+          delBtn.onclick = async () => {
+            if (!window.confirm("حذف هذا الصف من الخطة؟")) return;
+            try {
+              await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items/${it.id}`, { method: "DELETE" });
+              showMsg("تم حذف صف الخطة");
+              await loadPlanItems();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(delBtn);
+        }
+      }
+      tr.appendChild(actTd);
+      tb.appendChild(tr);
+    });
+  }
+
+  async function openAuditWorkspace(auditId) {
+    const [audit, responses, sigs] = await Promise.all([
+      (await apiFetch(`/api/v1/audits/${auditId}`)).json(),
+      (await apiFetch(`/api/v1/audits/${auditId}/checklist-responses`)).json(),
+      (await apiFetch(`/api/v1/audits/${auditId}/signatures`)).json(),
+    ]);
+    activeExecAudit = audit;
+
+    const fac = cachedFactories.find((f) => f.id === audit.factory_id);
+    const dept = cachedDepartments.find((d) => d.id === audit.department_id);
+    const isClosed = audit.status === "CLOSED";
+    const isLocked = isClosed || sigs.length > 0;
+
+    $("exec-ws-title").textContent = `شاشة تنفيذ المراجعة الموحّدة — ${audit.audit_number} (#${audit.id})`;
+    $("exec-ws-meta").textContent = `المصنع: ${fac ? fac.name : "F#" + audit.factory_id} | الإدارة: ${dept ? dept.name : "D#" + audit.department_id} | الحالة: ${audit.status} | الإصدار: v${audit.version}`;
+    $("exec-summary-notes").value = audit.summary_notes || "";
+    $("exec-summary-notes").disabled = isLocked;
+    $("exec-save-draft-btn").disabled = isLocked;
+    $("exec-save-all-chk-btn").disabled = isLocked;
+    $("exec-close-audit-btn").classList.toggle("hidden", isClosed);
+    $("exec-reopen-audit-btn").classList.toggle("hidden", !isClosed);
+
+    // 1. Full Checklist Table for this audit's factory & department
+    const respMap = {};
+    responses.forEach((r) => { respMap[r.checklist_item_id] = r; });
+    const deptTpls = cachedTemplates.filter((t) => t.factory_id === audit.factory_id && t.department_id === audit.department_id);
+    const allItems = [];
+    deptTpls.forEach((t) => (t.items || []).forEach((it) => allItems.push(it)));
+
+    const chkTb = $("exec-checklist-tbody");
+    chkTb.innerHTML = "";
+    if (!allItems.length) {
+      const tr = document.createElement("tr");
+      const td = cell("لا توجد بنود قائمة فحص مسجلة لهذه الإدارة بعد. أضف قالباً من تبويب قوائم الفحص.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      chkTb.appendChild(tr);
+    } else {
+      allItems.forEach((it) => {
+        const saved = respMap[it.id];
+        const tr = document.createElement("tr");
+        tr.dataset.itemId = String(it.id);
+        tr.append(cell(it.clause_ref), cell(it.question));
+
+        const resTd = document.createElement("td");
+        const sel = document.createElement("select");
+        sel.className = "chk-input exec-chk-result";
+        sel.disabled = isLocked;
+        [["COMPLIANT", "مطابق (COMPLIANT)"], ["NON_COMPLIANT", "غير مطابق (NC)"], ["NOT_APPLICABLE", "لا ينطبق (N/A)"]].forEach(([val, lbl]) => {
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = lbl;
+          if (saved && saved.result === val) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        resTd.appendChild(sel);
+
+        const evTd = document.createElement("td");
+        const evIn = document.createElement("input");
+        evIn.type = "text";
+        evIn.className = "chk-input exec-chk-evidence";
+        evIn.placeholder = "الدليل الميداني / الملاحظة";
+        evIn.value = saved ? (saved.evidence_note || "") : "";
+        evIn.disabled = isLocked;
+        evTd.appendChild(evIn);
+
+        const actTd = document.createElement("td");
+        const actIn = document.createElement("input");
+        actIn.type = "text";
+        actIn.className = "chk-input exec-chk-action";
+        actIn.placeholder = "رقم CAPA (لغير المطابق)";
+        actIn.value = saved ? (saved.action_number || "") : "";
+        actIn.disabled = isLocked;
+        actTd.appendChild(actIn);
+
+        tr.append(resTd, evTd, actTd);
+        chkTb.appendChild(tr);
+      });
+    }
+
+    // 2. 3-Role Signature Panel (auditor, auditee, qa_manager)
+    const sigGrid = $("exec-signatures-grid");
+    sigGrid.innerHTML = "";
+    const selectedForm = $("exec-sig-form-code").value;
+    const roleDefs = [
+      { key: "auditor", title: "1. المراجع الداخلي (Auditor)" },
+      { key: "auditee", title: "2. الجهة المراجع عليها (Auditee)" },
+      { key: "qa_manager", title: "3. مدير توكيد الجودة (QA Manager)" },
+    ];
+    roleDefs.forEach((rd) => {
+      const matchSig = sigs.find((s) => s.role_key === rd.key && s.form_code === selectedForm) || sigs.find((s) => s.role_key === rd.key);
+      const slot = document.createElement("div");
+      slot.className = "sig-slot" + (matchSig ? " signed" : "");
+      const titleEl = document.createElement("div");
+      titleEl.className = "sig-slot-title";
+      titleEl.textContent = rd.title;
+      const metaEl = document.createElement("div");
+      metaEl.className = "sig-slot-meta";
+      metaEl.textContent = matchSig
+        ? `موقّع (${matchSig.form_code}) — User #${matchSig.signer_user_id} | SHA: ${matchSig.payload_hash.slice(0, 12)}...`
+        : "بانتظار التوقيع الرقمي";
+      slot.append(titleEl, metaEl);
+
+      if (!isClosed) {
+        const signBtn = document.createElement("button");
+        signBtn.type = "button";
+        signBtn.className = matchSig ? "btn btn-sec btn-sm" : "btn btn-sm";
+        signBtn.textContent = matchSig ? "تحديث التوقيع" : `توقيع (${rd.key})`;
+        signBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/audits/${audit.id}/signatures`, {
+              method: "POST",
+              body: JSON.stringify({ form_code: $("exec-sig-form-code").value, role_key: rd.key }),
+            });
+            showMsg(`تم التوقيع بنجاح (${rd.key})`);
+            await loadDashboard();
+            await openAuditWorkspace(audit.id);
+          } catch (e) { showMsg(e.message, true); }
+        };
+        slot.appendChild(signBtn);
+      }
+      sigGrid.appendChild(slot);
+    });
+
+    // 3. Linked CAPAs for this audit
+    const auditCapas = cachedCapas.filter((c) => c.audit_id === audit.id);
+    const capaTb = $("exec-capa-tbody");
+    capaTb.innerHTML = "";
+    if (!auditCapas.length) {
+      const tr = document.createElement("tr");
+      const td = cell("لا توجد إجراءات تصحيحية (CAPA) مسجلة لهذه المراجعة.");
+      td.colSpan = 6;
+      tr.appendChild(td);
+      capaTb.appendChild(tr);
+    } else {
+      auditCapas.forEach((c) => {
+        const tr = document.createElement("tr");
+        tr.append(
+          cell(c.action_number),
+          cell(c.description),
+          cell(c.responsible_person || "—"),
+          cell(c.due_date || "—"),
+          cell(c.voe_status || "PENDING"),
+          cell(c.status)
+        );
+        capaTb.appendChild(tr);
+      });
+    }
+
+    $("audit-execution-workspace").classList.remove("hidden");
+  }
+
   async function loadAudits() {
     const rows = await (await apiFetch("/api/v1/audits")).json();
+    cachedAudits = rows;
     fillSelect($("capa-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     fillSelect($("resp-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     const tb = $("audits-tbody");
@@ -202,9 +1078,15 @@
       actTd.style.gap = "6px";
       actTd.style.flexWrap = "wrap";
 
+      const execBtn = document.createElement("button");
+      execBtn.className = "btn btn-sm";
+      execBtn.textContent = "تنفيذ (Execute)";
+      execBtn.onclick = () => openAuditWorkspace(a.id).catch((e) => showMsg(e.message, true));
+      actTd.appendChild(execBtn);
+
       if (a.status !== "CLOSED") {
         const signBtn = document.createElement("button");
-        signBtn.className = "btn btn-sec";
+        signBtn.className = "btn btn-sec btn-sm";
         signBtn.textContent = "Sign";
         signBtn.onclick = async () => {
           try {
@@ -219,7 +1101,7 @@
         actTd.appendChild(signBtn);
 
         const closeBtn = document.createElement("button");
-        closeBtn.className = "btn btn-ok";
+        closeBtn.className = "btn btn-ok btn-sm";
         closeBtn.textContent = "Close";
         closeBtn.onclick = async () => {
           try {
@@ -231,7 +1113,7 @@
         actTd.appendChild(closeBtn);
       } else {
         const reopenBtn = document.createElement("button");
-        reopenBtn.className = "btn btn-warn";
+        reopenBtn.className = "btn btn-warn btn-sm";
         reopenBtn.textContent = "Reopen";
         reopenBtn.onclick = async () => {
           const reason = window.prompt("سبب إعادة الفتح (5 أحرف على الأقل):");
@@ -250,7 +1132,7 @@
 
       ["F02", "F03", "F04"].forEach((code) => {
         const printBtn = document.createElement("button");
-        printBtn.className = "btn";
+        printBtn.className = "btn btn-sec btn-sm";
         printBtn.textContent = code;
         printBtn.onclick = () => openPrintableHtml(`/api/v1/reports/audits/${a.id}/print?form=${code}`);
         actTd.appendChild(printBtn);
@@ -271,9 +1153,17 @@
       const actTd = document.createElement("td");
       actTd.style.display = "flex";
       actTd.style.gap = "6px";
+      actTd.style.flexWrap = "wrap";
+
+      const itemsBtn = document.createElement("button");
+      itemsBtn.className = "btn btn-sec btn-sm";
+      itemsBtn.textContent = "الصفوف (Schedule)";
+      itemsBtn.onclick = () => openPlanItems(p).catch((e) => showMsg(e.message, true));
+      actTd.appendChild(itemsBtn);
+
       if (p.status !== "APPROVED") {
         const appBtn = document.createElement("button");
-        appBtn.className = "btn btn-ok";
+        appBtn.className = "btn btn-ok btn-sm";
         appBtn.textContent = "Approve";
         appBtn.onclick = async () => {
           try {
@@ -285,7 +1175,7 @@
         actTd.appendChild(appBtn);
       }
       const f01Btn = document.createElement("button");
-      f01Btn.className = "btn";
+      f01Btn.className = "btn btn-sm";
       f01Btn.textContent = "F01 A4";
       f01Btn.onclick = () => openPrintableHtml(`/api/v1/reports/plans/${p.id}/print`);
       actTd.appendChild(f01Btn);
@@ -296,29 +1186,76 @@
 
   async function loadCapas() {
     const rows = await (await apiFetch("/api/v1/capa-actions")).json();
+    cachedCapas = rows;
     const tb = $("capa-tbody");
     tb.innerHTML = "";
     rows.forEach((c) => {
       const tr = document.createElement("tr");
-      tr.append(cell(c.id), cell(c.action_number), cell(c.audit_id), cell(c.description), cell(c.status));
+      tr.append(
+        cell(c.id),
+        cell(c.action_number),
+        cell(c.audit_id),
+        cell(c.description),
+        cell(c.responsible_person || "—"),
+        cell(c.due_date || "—")
+      );
+      const voeTd = document.createElement("td");
+      const vBadge = document.createElement("span");
+      vBadge.className = "badge " + (c.voe_status === "EFFECTIVE" ? "badge-ok" : c.voe_status === "NOT_EFFECTIVE" ? "badge-err" : "badge-warn");
+      vBadge.textContent = c.voe_status || "PENDING";
+      voeTd.appendChild(vBadge);
+      tr.appendChild(voeTd);
+      tr.append(cell(c.status));
+
       const actTd = document.createElement("td");
       actTd.style.display = "flex";
       actTd.style.gap = "6px";
+      actTd.style.flexWrap = "wrap";
       if (c.status !== "CLOSED" && c.status !== "CANCELLED") {
+        const voeBtn = document.createElement("button");
+        voeBtn.className = "btn btn-sec btn-sm";
+        voeBtn.textContent = "تحديث / VoE";
+        voeBtn.onclick = async () => {
+          const resp = window.prompt("المسؤول عن التنفيذ:", c.responsible_person || "");
+          if (resp === null) return;
+          const due = window.prompt("تاريخ الاستحقاق (YYYY-MM-DD):", c.due_date || "");
+          if (due === null) return;
+          const voe = window.prompt("حالة التحقق من الفعالية (PENDING / EFFECTIVE / NOT_EFFECTIVE):", c.voe_status || "PENDING");
+          if (voe === null) return;
+          const voeNotes = window.prompt("ملاحظات التحقق من الفعالية (VoE Notes):", c.voe_notes || "");
+          try {
+            await apiFetch(`/api/v1/capa-actions/${c.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                responsible_person: resp.trim(),
+                due_date: due.trim(),
+                voe_status: voe.trim().toUpperCase() || "PENDING",
+                voe_notes: (voeNotes || "").trim(),
+              }),
+            });
+            showMsg(`Updated CAPA #${c.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(voeBtn);
+
         const closeBtn = document.createElement("button");
-        closeBtn.className = "btn btn-ok";
+        closeBtn.className = "btn btn-ok btn-sm";
         closeBtn.textContent = "Close CAPA";
         closeBtn.onclick = async () => {
           const rootCause = window.prompt("السبب الجذري (Root Cause):", c.root_cause || "");
           if (!rootCause || !rootCause.trim()) return;
           const correctiveAction = window.prompt("الإجراء التصحيحي (Corrective Action):", c.corrective_action || "");
           if (!correctiveAction || !correctiveAction.trim()) return;
+          const voeNotes = window.prompt("ملاحظات التحقق من الفعالية (VoE):", c.voe_notes || "تم التحقق من الفعالية ميدانياً");
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
               body: JSON.stringify({
                 root_cause: rootCause.trim(),
                 corrective_action: correctiveAction.trim(),
+                voe_status: "EFFECTIVE",
+                voe_notes: (voeNotes || "").trim(),
                 status: "CLOSED",
               }),
             });
@@ -329,7 +1266,7 @@
         actTd.appendChild(closeBtn);
 
         const cancelBtn = document.createElement("button");
-        cancelBtn.className = "btn btn-warn";
+        cancelBtn.className = "btn btn-warn btn-sm";
         cancelBtn.textContent = "Cancel";
         cancelBtn.onclick = async () => {
           try {
@@ -346,6 +1283,148 @@
       tr.appendChild(actTd);
       tb.appendChild(tr);
     });
+  }
+
+  async function openAuditorCerts(aud) {
+    activeAuditorForCerts = aud;
+    $("auditor-certs-title").textContent = `شهادات المراجع: ${aud.full_name} (${aud.qualification_status})`;
+    $("auditor-certs-section").classList.remove("hidden");
+    await loadAuditorCerts();
+  }
+
+  async function loadAuditorCerts() {
+    if (!activeAuditorForCerts) return;
+    const rows = await (await apiFetch(`/api/v1/auditors/${activeAuditorForCerts.id}/certificates`)).json();
+    const tb = $("auditor-certs-tbody");
+    tb.innerHTML = "";
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      const td = cell("لا توجد شهادات مرفوعة لهذا المراجع بعد.");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    rows.forEach((c) => {
+      const tr = document.createElement("tr");
+      tr.append(cell(c.id), cell(c.cert_title), cell(c.issuer || "—"), cell(c.issue_date || "—"), cell(c.expiry_date || "—"));
+      const stTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + (c.expiry_state === "EXPIRED" ? "badge-err" : c.expiry_state === "EXPIRING_SOON" ? "badge-warn" : "badge-ok");
+      badge.textContent = c.days_remaining !== null ? `${c.expiry_state} (${c.days_remaining}d)` : c.expiry_state;
+      stTd.appendChild(badge);
+      tr.appendChild(stTd);
+
+      const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      if (c.stored_file_id) {
+        const dlBtn = document.createElement("button");
+        dlBtn.className = "btn btn-sec btn-sm";
+        dlBtn.textContent = "تنزيل";
+        dlBtn.onclick = async () => {
+          try {
+            const resp = await apiFetch(`/api/v1/files/${c.stored_file_id}/download`);
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `cert_${c.id}`;
+            a.click();
+            URL.revokeObjectURL(url);
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(dlBtn);
+      }
+      if (currentUser && (currentUser.role_key === "admin" || currentUser.role_key === "quality_manager")) {
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-err btn-sm";
+        delBtn.textContent = "حذف";
+        delBtn.onclick = async () => {
+          if (!window.confirm(`حذف الشهادة ${c.cert_title}؟`)) return;
+          try {
+            await apiFetch(`/api/v1/auditors/${activeAuditorForCerts.id}/certificates/${c.id}`, { method: "DELETE" });
+            showMsg("تم حذف الشهادة");
+            await loadAuditorCerts();
+            await loadQualifications();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(delBtn);
+      }
+      tr.appendChild(actTd);
+      tb.appendChild(tr);
+    });
+  }
+
+  async function loadQualifications() {
+    const tb = $("auditors-tbody");
+    tb.innerHTML = "";
+    const alertBox = $("qual-alerts-box");
+    alertBox.classList.add("hidden");
+    try {
+      const [auds, alerts] = await Promise.all([
+        (await apiFetch("/api/v1/auditors")).json(),
+        (await apiFetch("/api/v1/auditor-certificates/alerts")).json(),
+      ]);
+      if (alerts.length) {
+        alertBox.textContent = `تنبيه صلاحية الشهادات (${alerts.length}): ` + alerts.map((a) => `${a.auditor_name} — ${a.cert_title} (${a.expiry_state}: ${a.expiry_date})`).join(" | ");
+        alertBox.classList.remove("hidden");
+      }
+      const canManage = currentUser && (currentUser.role_key === "admin" || currentUser.role_key === "quality_manager");
+      auds.forEach((au) => {
+        const tr = document.createElement("tr");
+        tr.append(
+          cell(au.id),
+          cell(au.full_name),
+          cell(au.emp_code || "—"),
+          cell(au.job_title || "—"),
+          cell(au.auditor_dept || "—"),
+          cell(au.team_role || "—"),
+          cell(au.qualification_degree || "—"),
+          cell(au.qualification_status),
+          cell(au.certificates_count)
+        );
+        const actTd = document.createElement("td");
+        actTd.style.display = "flex";
+        actTd.style.gap = "6px";
+        actTd.style.flexWrap = "wrap";
+
+        const certBtn = document.createElement("button");
+        certBtn.className = "btn btn-sec btn-sm";
+        certBtn.textContent = "الشهادات";
+        certBtn.onclick = () => openAuditorCerts(au).catch((e) => showMsg(e.message, true));
+        actTd.appendChild(certBtn);
+
+        const dossierBtn = document.createElement("button");
+        dossierBtn.className = "btn btn-sm";
+        dossierBtn.textContent = "ملف A4";
+        dossierBtn.onclick = () => openPrintableHtml(`/api/v1/reports/auditors/${au.id}/print`);
+        actTd.appendChild(dossierBtn);
+
+        if (canManage) {
+          const delBtn = document.createElement("button");
+          delBtn.className = "btn btn-err btn-sm";
+          delBtn.textContent = "حذف";
+          delBtn.onclick = async () => {
+            if (!window.confirm(`حذف المراجع ${au.full_name}؟`)) return;
+            try {
+              await apiFetch(`/api/v1/auditors/${au.id}`, { method: "DELETE" });
+              showMsg("تم حذف المراجع");
+              await loadQualifications();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(delBtn);
+        }
+        tr.appendChild(actTd);
+        tb.appendChild(tr);
+      });
+    } catch (_) {
+      const tr = document.createElement("tr");
+      const td = cell("يتطلب صلاحية عرض تأهيل المراجعين (qual.view)");
+      td.colSpan = 10;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    }
   }
 
   async function loadFiles() {
@@ -379,6 +1458,7 @@
 
   async function loadChecklists() {
     const tpls = await (await apiFetch("/api/v1/checklist-templates")).json();
+    cachedTemplates = tpls;
     const allItems = [];
     tpls.forEach((t) => (t.items || []).forEach((it) => allItems.push({ id: it.id, label: `[${t.title}] ${it.clause_ref} — ${it.question}` })));
     fillSelect($("resp-item-id"), allItems, "id", (x) => x.label);
@@ -531,12 +1611,126 @@
           audit_id: Number($("capa-audit-id").value),
           action_number: $("capa-num").value.trim(),
           description: $("capa-desc").value.trim(),
+          responsible_person: $("capa-responsible").value.trim(),
+          due_date: $("capa-due-date").value.trim(),
         }),
       });
       $("capa-num").value = "";
       $("capa-desc").value = "";
+      $("capa-responsible").value = "";
+      $("capa-due-date").value = "";
       showMsg("CAPA recorded successfully");
       await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("plan-items-close-btn").addEventListener("click", () => {
+    activePlanForItems = null;
+    $("plan-items-section").classList.add("hidden");
+  });
+
+  $("create-plan-item-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activePlanForItems) return;
+    try {
+      await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items`, {
+        method: "POST",
+        body: JSON.stringify({
+          department_id: Number($("pi-dept").value),
+          auditor_name: $("pi-auditor").value.trim(),
+          auditor_dept: $("pi-auditor-dept").value.trim(),
+          audit_number: $("pi-audit-num").value.trim(),
+          planned_date: $("pi-planned-date").value.trim(),
+          notes: $("pi-notes").value.trim(),
+        }),
+      });
+      $("pi-auditor").value = "";
+      $("pi-auditor-dept").value = "";
+      $("pi-audit-num").value = "";
+      $("pi-notes").value = "";
+      showMsg("تم إضافة صف خطة التوزيع بنجاح");
+      await loadPlanItems();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("exec-close-ws-btn").addEventListener("click", () => {
+    activeExecAudit = null;
+    $("audit-execution-workspace").classList.add("hidden");
+  });
+
+  $("exec-sig-form-code").addEventListener("change", () => {
+    if (activeExecAudit) openAuditWorkspace(activeExecAudit.id).catch((e) => showMsg(e.message, true));
+  });
+
+  ["F02", "F03", "F04"].forEach((code) => {
+    $(`exec-${code.toLowerCase()}-btn`).addEventListener("click", () => {
+      if (activeExecAudit) openPrintableHtml(`/api/v1/reports/audits/${activeExecAudit.id}/print?form=${code}`);
+    });
+  });
+
+  $("exec-draft-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeExecAudit) return;
+    try {
+      await apiFetch(`/api/v1/audits/${activeExecAudit.id}/draft`, {
+        method: "PUT",
+        body: JSON.stringify({
+          summary_notes: $("exec-summary-notes").value.trim(),
+          expected_version: activeExecAudit.version,
+        }),
+      });
+      showMsg("تم حفظ مسودة المراجعة");
+      await loadDashboard();
+      await openAuditWorkspace(activeExecAudit.id);
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("exec-save-all-chk-btn").addEventListener("click", async () => {
+    if (!activeExecAudit) return;
+    const trs = [...$("exec-checklist-tbody").querySelectorAll("tr[data-item-id]")];
+    if (!trs.length) {
+      showMsg("لا توجد بنود قائمة فحص لحفظها", true);
+      return;
+    }
+    const responses = trs.map((tr) => ({
+      checklist_item_id: Number(tr.dataset.itemId),
+      result: tr.querySelector(".exec-chk-result").value,
+      evidence_note: tr.querySelector(".exec-chk-evidence").value.trim(),
+      action_number: tr.querySelector(".exec-chk-action").value.trim(),
+    }));
+    try {
+      await apiFetch(`/api/v1/audits/${activeExecAudit.id}/checklist-responses/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ responses, auto_sync_capa: true }),
+      });
+      showMsg(`تم حفظ (${responses.length}) بند ومزامنة CAPA بنجاح`);
+      await loadDashboard();
+      await openAuditWorkspace(activeExecAudit.id);
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("exec-close-audit-btn").addEventListener("click", async () => {
+    if (!activeExecAudit) return;
+    try {
+      await apiFetch(`/api/v1/audits/${activeExecAudit.id}/close`, { method: "POST" });
+      showMsg(`تم إغلاق المراجعة #${activeExecAudit.id}`);
+      await loadDashboard();
+      await openAuditWorkspace(activeExecAudit.id);
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("exec-reopen-audit-btn").addEventListener("click", async () => {
+    if (!activeExecAudit) return;
+    const reason = window.prompt("سبب إعادة الفتح (5 أحرف على الأقل):");
+    if (!reason) return;
+    try {
+      await apiFetch(`/api/v1/audits/${activeExecAudit.id}/reopen`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      });
+      showMsg(`تم إعادة فتح المراجعة #${activeExecAudit.id}`);
+      await loadDashboard();
+      await openAuditWorkspace(activeExecAudit.id);
     } catch (err) { showMsg(err.message, true); }
   });
 
@@ -564,6 +1758,14 @@
     sessionStorage.removeItem("ia_jwt");
     showLogin();
   });
+
+  if ($("theme-toggle")) {
+    $("theme-toggle").addEventListener("click", () => {
+      currentTheme = currentTheme === "dark" ? "light" : "dark";
+      localStorage.setItem("ia_theme", currentTheme);
+      applyTheme();
+    });
+  }
 
   $("lang-toggle").addEventListener("click", () => {
     currentLang = currentLang === "ar" ? "en" : "ar";
@@ -659,17 +1861,200 @@
     } catch (e) { showMsg(e.message, true); }
   });
 
+  ["dash-filter-factory", "dash-filter-year", "dash-filter-quarter", "dash-filter-dept", "dash-filter-status"].forEach((id) => {
+    $(id).addEventListener("change", () => {
+      if (id === "dash-filter-factory") {
+        $("dash-filter-dept").value = "";
+      }
+      loadExecutiveDashboard().catch((err) => showMsg(err.message, true));
+    });
+  });
+
+  $("dash-reset-filters").addEventListener("click", () => {
+    ["dash-filter-factory", "dash-filter-year", "dash-filter-quarter", "dash-filter-dept", "dash-filter-status"].forEach((id) => {
+      $(id).value = "";
+    });
+    $("dash-matrix-search").value = "";
+    loadExecutiveDashboard().catch((err) => showMsg(err.message, true));
+  });
+
+  $("dash-print-btn").addEventListener("click", () => { window.print(); });
+  $("dash-matrix-search").addEventListener("input", () => { renderDashboardMatrix(); });
+
+  $("dash-export-csv").addEventListener("click", () => {
+    const rows = (lastDashboardData && lastDashboardData.audit_matrix) || [];
+    const header = ["id", "audit_number", "factory_name", "department_name", "year", "quarter", "signatures_count", "nc_count", "open_capas_count", "status"];
+    const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [header.join(",")].concat(rows.map((r) => header.map((k) => escCsv(r[k])).join(",")));
+    const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "executive_dashboard_matrix.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  $("dash-export-json").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(lastDashboardData || {}, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "executive_dashboard_snapshot.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.querySelectorAll(".subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      ["factories", "departments", "documents"].forEach((name) => {
+        $(`mpanel-${name}`).classList.toggle("hidden", name !== btn.dataset.msub);
+      });
+    });
+  });
+
+  $("m-dept-filter-fac").addEventListener("change", () => { renderMasterTables(); });
+  $("m-doc-factory").addEventListener("change", () => { syncDocDeptOptions("m-doc-factory", "m-doc-dept", false); });
+  $("m-doc-filter-fac").addEventListener("change", () => {
+    syncDocDeptOptions("m-doc-filter-fac", "m-doc-filter-dept", true);
+    renderMasterTables();
+  });
+  $("m-doc-filter-dept").addEventListener("change", () => { renderMasterTables(); });
+
+  $("master-create-factory-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/factories", {
+        method: "POST",
+        body: JSON.stringify({
+          code: $("m-fac-code").value.trim(),
+          name: $("m-fac-name").value.trim(),
+          name_en: $("m-fac-name-en").value.trim(),
+          notes: $("m-fac-notes").value.trim(),
+        }),
+      });
+      $("m-fac-code").value = "";
+      $("m-fac-name").value = "";
+      $("m-fac-name-en").value = "";
+      $("m-fac-notes").value = "";
+      showMsg("Factory created successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("master-create-dept-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/departments", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: Number($("m-dept-factory").value),
+          name: $("m-dept-name").value.trim(),
+          manager_name: $("m-dept-manager").value.trim(),
+          manager_email: $("m-dept-email").value.trim(),
+        }),
+      });
+      $("m-dept-name").value = "";
+      $("m-dept-manager").value = "";
+      $("m-dept-email").value = "";
+      showMsg("Department created successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("master-create-doc-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/reference-documents", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: Number($("m-doc-factory").value),
+          department_id: Number($("m-doc-dept").value),
+          doc_code: $("m-doc-code").value.trim(),
+          doc_title: $("m-doc-title").value.trim(),
+          issue_no: $("m-doc-issue").value.trim() || "1",
+          rev_no: $("m-doc-rev").value.trim() || "0",
+        }),
+      });
+      $("m-doc-code").value = "";
+      $("m-doc-title").value = "";
+      showMsg("Reference document created successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("export-xlsx-btn").addEventListener("click", async () => {
+    try {
+      const resp = await apiFetch("/api/v1/reports/export.xlsx");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "audit_system_export.xlsx";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { showMsg(e.message, true); }
+  });
+
+  $("auditor-certs-close-btn").addEventListener("click", () => {
+    activeAuditorForCerts = null;
+    $("auditor-certs-section").classList.add("hidden");
+  });
+
+  $("create-auditor-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/auditors", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: $("aud-factory").value ? Number($("aud-factory").value) : null,
+          full_name: $("aud-name").value.trim(),
+          emp_code: $("aud-code").value.trim(),
+          job_title: $("aud-job").value.trim(),
+          auditor_dept: $("aud-dept").value.trim(),
+          team_role: $("aud-role").value.trim() || "عضو",
+          qualification_degree: $("aud-degree").value.trim(),
+          qualification_status: $("aud-status").value.trim() || "مؤهل",
+        }),
+      });
+      $("aud-name").value = "";
+      $("aud-code").value = "";
+      $("aud-job").value = "";
+      $("aud-dept").value = "";
+      $("aud-degree").value = "";
+      showMsg("تم إضافة المراجع بنجاح");
+      await loadQualifications();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("create-cert-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeAuditorForCerts) return;
+    const fd = new FormData();
+    fd.append("cert_title", $("cert-title").value.trim());
+    fd.append("issuer", $("cert-issuer").value.trim());
+    fd.append("issue_date", $("cert-issue").value.trim());
+    fd.append("expiry_date", $("cert-expiry").value.trim());
+    const fi = $("cert-file");
+    if (fi.files && fi.files.length) fd.append("file", fi.files[0]);
+    try {
+      await apiFetch(`/api/v1/auditors/${activeAuditorForCerts.id}/certificates`, { method: "POST", body: fd }, true);
+      $("cert-title").value = "";
+      $("cert-issuer").value = "";
+      $("cert-issue").value = "";
+      $("cert-expiry").value = "";
+      fi.value = "";
+      showMsg("تم تسجيل الشهادة بنجاح");
+      await loadAuditorCerts();
+      await loadQualifications();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => {
-        b.classList.remove("active");
-        b.setAttribute("aria-selected", "false");
-      });
-      btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
-      ["audits", "plans", "checklists", "capa", "files", "users", "events"].forEach((name) => {
-        $(`panel-${name}`).classList.toggle("hidden", name !== btn.dataset.tab);
-      });
+      switchToTab(btn.dataset.tab);
     });
   });
 

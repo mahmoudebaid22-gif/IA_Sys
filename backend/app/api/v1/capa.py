@@ -55,6 +55,8 @@ def create_capa(
         audit=audit,
         action_number=payload.action_number,
         description=payload.description,
+        responsible_person=payload.responsible_person,
+        due_date=payload.due_date,
     )
     db.commit()
     db.refresh(capa)
@@ -83,6 +85,10 @@ def update_capa(
         capa=capa,
         root_cause=payload.root_cause,
         corrective_action=payload.corrective_action,
+        responsible_person=payload.responsible_person,
+        due_date=payload.due_date,
+        voe_status=payload.voe_status,
+        voe_notes=payload.voe_notes,
         new_status=payload.status,
     )
     db.commit()
