@@ -1,14 +1,23 @@
 import csv
+import html
 import io
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import AuthenticatedUser, get_db, require_permission
+from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, require_permission
 from backend.app.core.permissions import scope_allows
-from backend.app.models.entities import Audit, AuditPlan, CapaAction
+from backend.app.models.entities import (
+    Audit,
+    AuditPlan,
+    AuditResponse,
+    AuditSignature,
+    CapaAction,
+    Department,
+    Factory,
+)
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -124,3 +133,86 @@ def export_audits_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="audits_export.csv"'},
     )
+
+
+@router.get("/audits/{audit_id}/print")
+def print_audit_report_a4(
+    audit_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    """Server-rendered, XSS-escaped official A4 printable Audit Report (IMP-IA-F04)."""
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+
+    fac = db.get(Factory, audit.factory_id)
+    dept = db.get(Department, audit.department_id)
+    responses = db.execute(select(AuditResponse).where(AuditResponse.audit_id == audit.id)).scalars().all()
+    sigs = db.execute(select(AuditSignature).where(AuditSignature.audit_id == audit.id)).scalars().all()
+    capas = db.execute(select(CapaAction).where(CapaAction.audit_id == audit.id)).scalars().all()
+
+    esc = lambda v: html.escape(str(v or ""), quote=True)
+    resp_rows = "".join(
+        f"<tr><td>{r.checklist_item_id}</td><td>{esc(r.result)}</td><td>{esc(r.evidence_note)}</td><td>{esc(r.action_number)}</td></tr>"
+        for r in responses
+    ) or "<tr><td colspan='4'>لا توجد بنود فحص مسجلة / No checklist responses</td></tr>"
+
+    sig_rows = "".join(
+        f"<tr><td>{esc(s.form_code)}</td><td>{esc(s.role_key)}</td><td>User #{s.signer_user_id}</td><td><code>{esc(s.payload_hash[:16])}...</code></td><td>{esc(s.signed_at)}</td></tr>"
+        for s in sigs
+    ) or "<tr><td colspan='5'>لا توجد توقيعات / No signatures</td></tr>"
+
+    capa_rows = "".join(
+        f"<tr><td>{esc(c.action_number)}</td><td>{esc(c.description)}</td><td>{esc(c.status)}</td></tr>"
+        for c in capas
+    ) or "<tr><td colspan='3'>لا توجد حالات عدم مطابقة / No CAPA records</td></tr>"
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<title>IMP-IA-F04 — {esc(audit.audit_number)}</title>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; }}
+  .hdr {{ border-bottom: 3px solid #183b63; padding-bottom: 10px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }}
+  .hdr h1 {{ margin: 0; font-size: 18px; color: #183b63; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 10px 0 18px 0; font-size: 13px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; }}
+  th {{ background: #f1f5f9; color: #183b63; }}
+  h2 {{ font-size: 14px; color: #183b63; margin: 14px 0 6px 0; }}
+  @media print {{ .no-print {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:12px;">
+    <button onclick="window.print()" style="padding:8px 16px;background:#183b63;color:#fff;border:none;border-radius:6px;cursor:pointer;">طباعة / حفظ PDF (A4)</button>
+  </div>
+  <div class="hdr">
+    <div>
+      <h1>تقرير المراجعة الداخلية الرسمي (IMP-IA-F04)</h1>
+      <div>رقم المراجعة: <strong>{esc(audit.audit_number)}</strong> | الحالة: <strong>{esc(audit.status)}</strong> | الإصدار: v{audit.version}</div>
+    </div>
+    <div>
+      <div>المصنع: <strong>{esc(fac.name if fac else audit.factory_id)}</strong></div>
+      <div>الإدارة: <strong>{esc(dept.name if dept else audit.department_id)}</strong></div>
+    </div>
+  </div>
+  <h2>1. ملخص المراجعة</h2>
+  <p>{esc(audit.summary_notes) or "—"}</p>
+  <h2>2. نتائج قائمة الفحص (Checklist)</h2>
+  <table><thead><tr><th>Item ID</th><th>النتيجة</th><th>الدلائل / الملاحظات</th><th>رقم الإجراء</th></tr></thead><tbody>{resp_rows}</tbody></table>
+  <h2>3. الإجراءات التصحيحية (CAPA)</h2>
+  <table><thead><tr><th>رقم الإجراء</th><th>الوصف</th><th>الحالة</th></tr></thead><tbody>{capa_rows}</tbody></table>
+  <h2>4. التوقيعات الإلكترونية والبصمة الرقمية (SHA-256)</h2>
+  <table><thead><tr><th>النموذج</th><th>الدور</th><th>الموقّع</th><th>البصمة</th><th>التوقيت (UTC)</th></tr></thead><tbody>{sig_rows}</tbody></table>
+</body>
+</html>"""
+    return Response(content=html_doc.encode("utf-8"), media_type="text/html; charset=utf-8")

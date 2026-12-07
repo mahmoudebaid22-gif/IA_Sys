@@ -47,12 +47,21 @@
         <button type="button" class="tab-btn active" data-tab="audits" id="tab-audits">المراجعات</button>
         <button type="button" class="tab-btn" data-tab="plans" id="tab-plans">خطط التوزيع</button>
         <button type="button" class="tab-btn" data-tab="capa" id="tab-capa">الإجراءات التصحيحية (CAPA)</button>
+        <button type="button" class="tab-btn" data-tab="files" id="tab-files">الأدلة والمرفقات</button>
         <button type="button" class="tab-btn" data-tab="events" id="tab-events">سجل التدقيق</button>
         <button type="button" class="btn btn-ok" id="export-csv-btn">تصدير CSV</button>
       </div>
 
+      <!-- Audits Panel -->
       <div id="panel-audits" class="card">
         <h3 id="hdr-audits">قائمة المراجعات</h3>
+        <form id="create-audit-form" class="form-row">
+          <select id="audit-factory" required></select>
+          <select id="audit-dept" required></select>
+          <input id="audit-num" type="text" placeholder="رقم المراجعة (IA-01)" required />
+          <input id="audit-notes" type="text" placeholder="ملخص المراجعة" />
+          <button type="submit" class="btn">+ إنشاء مراجعة</button>
+        </form>
         <table>
           <thead>
             <tr><th>ID</th><th>رقم المراجعة</th><th>المصنع</th><th>الإدارة</th><th>الحالة</th><th>الإصدار</th><th>إجراءات</th></tr>
@@ -61,8 +70,20 @@
         </table>
       </div>
 
+      <!-- Plans Panel -->
       <div id="panel-plans" class="card hidden">
         <h3 id="hdr-plans">خطط التوزيع الربعية</h3>
+        <form id="create-plan-form" class="form-row">
+          <select id="plan-factory" required></select>
+          <input id="plan-year" type="number" value="2026" min="2020" max="2100" required />
+          <select id="plan-quarter" required>
+            <option value="Q1">Q1</option>
+            <option value="Q2">Q2</option>
+            <option value="Q3" selected>Q3</option>
+            <option value="Q4">Q4</option>
+          </select>
+          <button type="submit" class="btn">+ إنشاء خطة</button>
+        </form>
         <table>
           <thead>
             <tr><th>ID</th><th>المصنع</th><th>السنة</th><th>الربع</th><th>الحالة</th><th>إجراءات</th></tr>
@@ -71,16 +92,42 @@
         </table>
       </div>
 
+      <!-- CAPA Panel -->
       <div id="panel-capa" class="card hidden">
         <h3 id="hdr-capa">سجل الإجراءات التصحيحية (CAPA)</h3>
+        <form id="create-capa-form" class="form-row">
+          <select id="capa-audit-id" required></select>
+          <input id="capa-num" type="text" placeholder="رقم الإجراء (CAPA-01)" required />
+          <input id="capa-desc" type="text" placeholder="وصف حالة عدم المطابقة" required />
+          <button type="submit" class="btn">+ تسجيل CAPA</button>
+        </form>
         <table>
           <thead>
-            <tr><th>ID</th><th>رقم الإجراء</th><th>المراجعة</th><th>الوصف</th><th>الحالة</th></tr>
+            <tr><th>ID</th><th>رقم الإجراء</th><th>المراجعة</th><th>الوصف</th><th>الحالة</th><th>إجراءات</th></tr>
           </thead>
           <tbody id="capa-tbody"></tbody>
         </table>
       </div>
 
+      <!-- Evidence Files Panel -->
+      <div id="panel-files" class="card hidden">
+        <h3 id="hdr-files">مرفقات وأدلة المراجعات (PNG / JPG / WEBP / PDF)</h3>
+        <form id="upload-file-form" class="form-row">
+          <select id="file-factory" required></select>
+          <select id="file-dept"></select>
+          <input id="file-entity-id" type="text" value="1" placeholder="رقم السجل" required />
+          <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" required />
+          <button type="submit" class="btn btn-ok">رفع مرفق آمن</button>
+        </form>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>اسم الملف</th><th>النوع</th><th>الحجم (Bytes)</th><th>SHA-256</th><th>تنزيل</th></tr>
+          </thead>
+          <tbody id="files-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Audit Events Panel -->
       <div id="panel-events" class="card hidden">
         <h3 id="hdr-events">سجل التدقيق المركزي</h3>
         <table>

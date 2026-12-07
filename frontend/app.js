@@ -13,6 +13,7 @@
       tabAudits: "المراجعات",
       tabPlans: "خطط التوزيع",
       tabCapa: "الإجراءات التصحيحية (CAPA)",
+      tabFiles: "الأدلة والمرفقات",
       tabEvents: "سجل التدقيق",
       exportCsv: "تصدير CSV",
       kpis: ["إجمالي الخطط", "الخطط المعتمدة", "إجمالي المراجعات", "المراجعات المغلقة", "CAPA مفتوحة", "نسبة الإنجاز %"],
@@ -26,6 +27,7 @@
       tabAudits: "Audits",
       tabPlans: "Audit Plans",
       tabCapa: "CAPA Actions",
+      tabFiles: "Evidence Files",
       tabEvents: "Audit Log",
       exportCsv: "Export CSV",
       kpis: ["Total Plans", "Approved Plans", "Total Audits", "Closed Audits", "Open CAPAs", "Completion %"],
@@ -45,8 +47,11 @@
     $("global-msg").classList.add("hidden");
   }
 
-  async function apiFetch(path, options = {}) {
-    const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+  async function apiFetch(path, options = {}, isFormData = false) {
+    const headers = Object.assign({}, options.headers || {});
+    if (!isFormData && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
     if (token) headers["Authorization"] = "Bearer " + token;
     const resp = await fetch(path, Object.assign({}, options, { headers }));
     if (resp.status === 401) {
@@ -78,6 +83,7 @@
     $("tab-audits").textContent = t.tabAudits;
     $("tab-plans").textContent = t.tabPlans;
     $("tab-capa").textContent = t.tabCapa;
+    $("tab-files").textContent = t.tabFiles;
     $("tab-events").textContent = t.tabEvents;
     $("export-csv-btn").textContent = t.exportCsv;
   }
@@ -100,6 +106,28 @@
     const td = document.createElement("td");
     td.textContent = String(text ?? "");
     return td;
+  }
+
+  function fillSelect(selEl, items, valKey, labelFn) {
+    selEl.innerHTML = "";
+    items.forEach((it) => {
+      const opt = document.createElement("option");
+      opt.value = String(it[valKey]);
+      opt.textContent = labelFn(it);
+      selEl.appendChild(opt);
+    });
+  }
+
+  async function loadMasterDropdowns() {
+    const [facs, depts] = await Promise.all([
+      (await apiFetch("/api/v1/factories")).json(),
+      (await apiFetch("/api/v1/departments")).json(),
+    ]);
+    fillSelect($("audit-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("plan-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("file-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("audit-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
+    fillSelect($("file-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
   }
 
   async function loadDashboard() {
@@ -134,21 +162,27 @@
       grid.appendChild(box);
     });
 
-    await Promise.all([loadAudits(), loadPlans(), loadCapas(), loadEvents()]);
+    await loadMasterDropdowns();
+    await Promise.all([loadAudits(), loadPlans(), loadCapas(), loadFiles(), loadEvents()]);
   }
 
   async function loadAudits() {
     const rows = await (await apiFetch("/api/v1/audits")).json();
+    fillSelect($("capa-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     const tb = $("audits-tbody");
     tb.innerHTML = "";
     rows.forEach((a) => {
       const tr = document.createElement("tr");
       tr.append(cell(a.id), cell(a.audit_number), cell(a.factory_id), cell(a.department_id), cell(a.status), cell(`v${a.version}`));
       const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
+      actTd.style.flexWrap = "wrap";
+
       if (a.status !== "CLOSED") {
         const signBtn = document.createElement("button");
         signBtn.className = "btn btn-sec";
-        signBtn.textContent = "Sign F04";
+        signBtn.textContent = "Sign";
         signBtn.onclick = async () => {
           try {
             await apiFetch(`/api/v1/audits/${a.id}/signatures`, {
@@ -160,7 +194,50 @@
           } catch (e) { showMsg(e.message, true); }
         };
         actTd.appendChild(signBtn);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.className = "btn btn-ok";
+        closeBtn.textContent = "Close";
+        closeBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/audits/${a.id}/close`, { method: "POST" });
+            showMsg(`Closed audit #${a.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(closeBtn);
+      } else {
+        const reopenBtn = document.createElement("button");
+        reopenBtn.className = "btn btn-warn";
+        reopenBtn.textContent = "Reopen";
+        reopenBtn.onclick = async () => {
+          const reason = window.prompt("سبب إعادة الفتح (5 أحرف على الأقل):");
+          if (!reason) return;
+          try {
+            await apiFetch(`/api/v1/audits/${a.id}/reopen`, {
+              method: "POST",
+              body: JSON.stringify({ reason }),
+            });
+            showMsg(`Reopened audit #${a.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(reopenBtn);
       }
+
+      const printBtn = document.createElement("button");
+      printBtn.className = "btn";
+      printBtn.textContent = "A4 Print";
+      printBtn.onclick = async () => {
+        try {
+          const resp = await apiFetch(`/api/v1/reports/audits/${a.id}/print`);
+          const blob = new Blob([await resp.text()], { type: "text/html;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          window.open(url, "_blank", "noopener");
+        } catch (e) { showMsg(e.message, true); }
+      };
+      actTd.appendChild(printBtn);
+
       tr.appendChild(actTd);
       tb.appendChild(tr);
     });
@@ -199,6 +276,53 @@
     rows.forEach((c) => {
       const tr = document.createElement("tr");
       tr.append(cell(c.id), cell(c.action_number), cell(c.audit_id), cell(c.description), cell(c.status));
+      const actTd = document.createElement("td");
+      if (c.status !== "CLOSED") {
+        const closeBtn = document.createElement("button");
+        closeBtn.className = "btn btn-ok";
+        closeBtn.textContent = "Close CAPA";
+        closeBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/capa-actions/${c.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: "CLOSED" }),
+            });
+            showMsg(`Closed CAPA #${c.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(closeBtn);
+      }
+      tr.appendChild(actTd);
+      tb.appendChild(tr);
+    });
+  }
+
+  async function loadFiles() {
+    const rows = await (await apiFetch("/api/v1/files")).json();
+    const tb = $("files-tbody");
+    tb.innerHTML = "";
+    rows.forEach((f) => {
+      const tr = document.createElement("tr");
+      tr.append(cell(f.id), cell(f.original_name), cell(f.content_type), cell(f.size_bytes), cell(`${f.sha256_checksum.slice(0, 12)}...`));
+      const dlTd = document.createElement("td");
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "btn btn-sec";
+      dlBtn.textContent = "Download";
+      dlBtn.onclick = async () => {
+        try {
+          const resp = await apiFetch(`/api/v1/files/${f.id}/download`);
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = f.original_name;
+          a.click();
+          URL.revokeObjectURL(url);
+        } catch (e) { showMsg(e.message, true); }
+      };
+      dlTd.appendChild(dlBtn);
+      tr.appendChild(dlTd);
       tb.appendChild(tr);
     });
   }
@@ -245,6 +369,77 @@
     }
   });
 
+  $("create-plan-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/audit-plans", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: Number($("plan-factory").value),
+          year: Number($("plan-year").value),
+          quarter: $("plan-quarter").value,
+        }),
+      });
+      showMsg("Plan created successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("create-audit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/audits", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: Number($("audit-factory").value),
+          department_id: Number($("audit-dept").value),
+          audit_number: $("audit-num").value.trim(),
+          summary_notes: $("audit-notes").value.trim(),
+        }),
+      });
+      $("audit-num").value = "";
+      $("audit-notes").value = "";
+      showMsg("Audit created successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("create-capa-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/capa-actions", {
+        method: "POST",
+        body: JSON.stringify({
+          audit_id: Number($("capa-audit-id").value),
+          action_number: $("capa-num").value.trim(),
+          description: $("capa-desc").value.trim(),
+        }),
+      });
+      $("capa-num").value = "";
+      $("capa-desc").value = "";
+      showMsg("CAPA recorded successfully");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("upload-file-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fileInput = $("file-input");
+    if (!fileInput.files || !fileInput.files.length) return;
+    const fd = new FormData();
+    fd.append("factory_id", $("file-factory").value);
+    if ($("file-dept").value) fd.append("department_id", $("file-dept").value);
+    fd.append("entity_type", "capa");
+    fd.append("entity_id", $("file-entity-id").value.trim() || "1");
+    fd.append("file", fileInput.files[0]);
+    try {
+      await apiFetch("/api/v1/files/upload", { method: "POST", body: fd }, true);
+      fileInput.value = "";
+      showMsg("Evidence file uploaded securely");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
   $("logout-btn").addEventListener("click", async () => {
     try { await apiFetch("/api/v1/auth/logout", { method: "POST" }); } catch (_) {}
     token = "";
@@ -275,7 +470,7 @@
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      ["audits", "plans", "capa", "events"].forEach((name) => {
+      ["audits", "plans", "capa", "files", "events"].forEach((name) => {
         $(`panel-${name}`).classList.toggle("hidden", name !== btn.dataset.tab);
       });
     });

@@ -1,12 +1,42 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, assert_in_scope, get_db, record_audit_event, require_permission
+from backend.app.core.permissions import scope_allows
 from backend.app.models.entities import Department, Factory, StoredFile
 from backend.app.schemas.common import StoredFileOut
 from backend.app.services.storage import StorageAdapter, get_storage_adapter
 
 router = APIRouter(prefix="/files", tags=["files"])
+
+
+@router.get("", response_model=list[StoredFileOut])
+def list_files(
+    entity_type: str | None = Query(default=None),
+    entity_id: str | None = Query(default=None),
+    current_user: AuthenticatedUser = Depends(require_permission("file.download")),
+    db: Session = Depends(get_db),
+):
+    stmt = select(StoredFile).where(StoredFile.organization_id == current_user.organization_id).order_by(StoredFile.id.desc())
+    if entity_type:
+        stmt = stmt.where(StoredFile.entity_type == entity_type.strip())
+    if entity_id:
+        stmt = stmt.where(StoredFile.entity_id == entity_id.strip())
+    rows = db.execute(stmt).scalars().all()
+    return [
+        f
+        for f in rows
+        if scope_allows(
+            user_org_id=current_user.organization_id,
+            scope_mode=current_user.scope_mode,
+            allowed_factory_ids=current_user.allowed_factory_ids,
+            allowed_department_ids=current_user.allowed_department_ids,
+            target_org_id=f.organization_id,
+            target_factory_id=f.factory_id,
+            target_department_id=f.department_id,
+        )
+    ]
 
 
 @router.post("/upload", response_model=StoredFileOut, status_code=status.HTTP_201_CREATED)
