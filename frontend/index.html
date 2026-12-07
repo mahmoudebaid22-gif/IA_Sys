@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
+  <link rel="stylesheet" href="/portal/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="app-title">منصة المراجعة الداخلية — Enterprise Portal</h1>
+    <div class="topbar-actions">
+      <span id="user-badge" class="hidden"></span>
+      <button type="button" class="btn btn-sec" id="lang-toggle">English</button>
+      <button type="button" class="btn btn-warn hidden" id="logout-btn">تسجيل الخروج</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="global-msg" class="msg hidden" role="alert"></div>
+
+    <!-- Login View -->
+    <section id="login-view" class="card login-card">
+      <h2 id="login-heading">تسجيل الدخول المؤسسي</h2>
+      <form id="login-form">
+        <div style="margin-bottom:10px;">
+          <label for="org-id" id="lbl-org">رقم المؤسسة (Org ID)</label>
+          <input id="org-id" type="number" value="1" min="1" required class="full-w" />
+        </div>
+        <div style="margin-bottom:10px;">
+          <label for="username" id="lbl-user">اسم المستخدم</label>
+          <input id="username" type="text" required class="full-w" autocomplete="username" />
+        </div>
+        <div style="margin-bottom:14px;">
+          <label for="password" id="lbl-pass">كلمة المرور</label>
+          <input id="password" type="password" required class="full-w" autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn full-w" id="login-submit">دخول</button>
+      </form>
+    </section>
+
+    <!-- Main Portal View -->
+    <section id="portal-view" class="hidden">
+      <div class="kpi-grid" id="kpi-grid"></div>
+
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-tab="audits" id="tab-audits">المراجعات</button>
+        <button type="button" class="tab-btn" data-tab="plans" id="tab-plans">خطط التوزيع</button>
+        <button type="button" class="tab-btn" data-tab="capa" id="tab-capa">الإجراءات التصحيحية (CAPA)</button>
+        <button type="button" class="tab-btn" data-tab="events" id="tab-events">سجل التدقيق</button>
+        <button type="button" class="btn btn-ok" id="export-csv-btn">تصدير CSV</button>
+      </div>
+
+      <div id="panel-audits" class="card">
+        <h3 id="hdr-audits">قائمة المراجعات</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>رقم المراجعة</th><th>المصنع</th><th>الإدارة</th><th>الحالة</th><th>الإصدار</th><th>إجراءات</th></tr>
+          </thead>
+          <tbody id="audits-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="panel-plans" class="card hidden">
+        <h3 id="hdr-plans">خطط التوزيع الربعية</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>المصنع</th><th>السنة</th><th>الربع</th><th>الحالة</th><th>إجراءات</th></tr>
+          </thead>
+          <tbody id="plans-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="panel-capa" class="card hidden">
+        <h3 id="hdr-capa">سجل الإجراءات التصحيحية (CAPA)</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>رقم الإجراء</th><th>المراجعة</th><th>الوصف</th><th>الحالة</th></tr>
+          </thead>
+          <tbody id="capa-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="panel-events" class="card hidden">
+        <h3 id="hdr-events">سجل التدقيق المركزي</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>الحدث</th><th>الكيان</th><th>المعرف</th><th>التوقيت (UTC)</th></tr>
+          </thead>
+          <tbody id="events-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/portal/app.js"></script>
+</body>
+</html>
