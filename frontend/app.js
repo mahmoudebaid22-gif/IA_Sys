@@ -12,8 +12,10 @@
       loginBtn: "دخول",
       tabAudits: "المراجعات",
       tabPlans: "خطط التوزيع",
+      tabChecklists: "قوائم الفحص",
       tabCapa: "الإجراءات التصحيحية (CAPA)",
       tabFiles: "الأدلة والمرفقات",
+      tabUsers: "المستخدمون",
       tabEvents: "سجل التدقيق",
       mgmtReview: "تقرير مراجعة الإدارة (A4)",
       exportCsv: "تصدير CSV",
@@ -27,8 +29,10 @@
       loginBtn: "Sign In",
       tabAudits: "Audits",
       tabPlans: "Audit Plans",
+      tabChecklists: "Checklists",
       tabCapa: "CAPA Actions",
       tabFiles: "Evidence Files",
+      tabUsers: "Users",
       tabEvents: "Audit Log",
       mgmtReview: "Management Review (A4)",
       exportCsv: "Export CSV",
@@ -84,8 +88,10 @@
     $("login-submit").textContent = t.loginBtn;
     $("tab-audits").textContent = t.tabAudits;
     $("tab-plans").textContent = t.tabPlans;
+    $("tab-checklists").textContent = t.tabChecklists;
     $("tab-capa").textContent = t.tabCapa;
     $("tab-files").textContent = t.tabFiles;
+    $("tab-users").textContent = t.tabUsers;
     $("tab-events").textContent = t.tabEvents;
     $("mgmt-review-btn").textContent = t.mgmtReview;
     $("export-csv-btn").textContent = t.exportCsv;
@@ -129,8 +135,12 @@
     fillSelect($("audit-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("plan-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("file-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("tpl-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
+    fillSelect($("u-factory"), facs, "id", (f) => `${f.code} - ${f.name}`);
     fillSelect($("audit-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
     fillSelect($("file-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
+    fillSelect($("tpl-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
+    fillSelect($("u-dept"), depts, "id", (d) => `${d.name} (F#${d.factory_id})`);
   }
 
   async function loadDashboard() {
@@ -166,12 +176,22 @@
     });
 
     await loadMasterDropdowns();
-    await Promise.all([loadAudits(), loadPlans(), loadCapas(), loadFiles(), loadEvents()]);
+    await Promise.all([loadAudits(), loadPlans(), loadChecklists(), loadCapas(), loadFiles(), loadUsers(), loadEvents()]);
+  }
+
+  async function openPrintableHtml(urlPath) {
+    try {
+      const resp = await apiFetch(urlPath);
+      const blob = new Blob([await resp.text()], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+    } catch (e) { showMsg(e.message, true); }
   }
 
   async function loadAudits() {
     const rows = await (await apiFetch("/api/v1/audits")).json();
     fillSelect($("capa-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
+    fillSelect($("resp-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     const tb = $("audits-tbody");
     tb.innerHTML = "";
     rows.forEach((a) => {
@@ -228,18 +248,13 @@
         actTd.appendChild(reopenBtn);
       }
 
-      const printBtn = document.createElement("button");
-      printBtn.className = "btn";
-      printBtn.textContent = "A4 Print";
-      printBtn.onclick = async () => {
-        try {
-          const resp = await apiFetch(`/api/v1/reports/audits/${a.id}/print`);
-          const blob = new Blob([await resp.text()], { type: "text/html;charset=utf-8" });
-          const url = URL.createObjectURL(blob);
-          window.open(url, "_blank", "noopener");
-        } catch (e) { showMsg(e.message, true); }
-      };
-      actTd.appendChild(printBtn);
+      ["F02", "F03", "F04"].forEach((code) => {
+        const printBtn = document.createElement("button");
+        printBtn.className = "btn";
+        printBtn.textContent = code;
+        printBtn.onclick = () => openPrintableHtml(`/api/v1/reports/audits/${a.id}/print?form=${code}`);
+        actTd.appendChild(printBtn);
+      });
 
       tr.appendChild(actTd);
       tb.appendChild(tr);
@@ -254,6 +269,8 @@
       const tr = document.createElement("tr");
       tr.append(cell(p.id), cell(p.factory_id), cell(p.year), cell(p.quarter), cell(p.status));
       const actTd = document.createElement("td");
+      actTd.style.display = "flex";
+      actTd.style.gap = "6px";
       if (p.status !== "APPROVED") {
         const appBtn = document.createElement("button");
         appBtn.className = "btn btn-ok";
@@ -267,6 +284,11 @@
         };
         actTd.appendChild(appBtn);
       }
+      const f01Btn = document.createElement("button");
+      f01Btn.className = "btn";
+      f01Btn.textContent = "F01 A4";
+      f01Btn.onclick = () => openPrintableHtml(`/api/v1/reports/plans/${p.id}/print`);
+      actTd.appendChild(f01Btn);
       tr.appendChild(actTd);
       tb.appendChild(tr);
     });
@@ -355,15 +377,83 @@
     });
   }
 
+  async function loadChecklists() {
+    const tpls = await (await apiFetch("/api/v1/checklist-templates")).json();
+    const allItems = [];
+    tpls.forEach((t) => (t.items || []).forEach((it) => allItems.push({ id: it.id, label: `[${t.title}] ${it.clause_ref} — ${it.question}` })));
+    fillSelect($("resp-item-id"), allItems, "id", (x) => x.label);
+    await loadAuditResponses();
+  }
+
+  async function loadAuditResponses() {
+    const aid = $("resp-audit-id").value;
+    const tb = $("responses-tbody");
+    tb.innerHTML = "";
+    if (!aid) return;
+    try {
+      const rows = await (await apiFetch(`/api/v1/audits/${aid}/checklist-responses`)).json();
+      rows.forEach((r) => {
+        const tr = document.createElement("tr");
+        tr.append(cell(r.checklist_item_id), cell(r.result), cell(r.evidence_note), cell(r.action_number));
+        tb.appendChild(tr);
+      });
+    } catch (_) {}
+  }
+
+  async function loadUsers() {
+    const tb = $("users-tbody");
+    tb.innerHTML = "";
+    try {
+      const rows = await (await apiFetch("/api/v1/users")).json();
+      rows.forEach((u) => {
+        const tr = document.createElement("tr");
+        tr.append(cell(u.id), cell(u.username), cell(u.display_name), cell(u.role_key), cell(u.scope_mode), cell(u.is_active ? "Active" : "Disabled"));
+        const td = document.createElement("td");
+        const toggleBtn = document.createElement("button");
+        toggleBtn.className = u.is_active ? "btn btn-warn" : "btn btn-ok";
+        toggleBtn.textContent = u.is_active ? "Disable" : "Enable";
+        toggleBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/users/${u.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ is_active: !u.is_active }),
+            });
+            showMsg(`Updated user #${u.id}`);
+            await loadUsers();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        td.appendChild(toggleBtn);
+        tr.appendChild(td);
+        tb.appendChild(tr);
+      });
+    } catch (_) {
+      const tr = document.createElement("tr");
+      const td = cell("Admin permission required (user.manage)");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    }
+  }
+
   async function loadEvents() {
     const tb = $("events-tbody");
     tb.innerHTML = "";
+    const obTb = $("outbox-tbody");
+    obTb.innerHTML = "";
     try {
-      const rows = await (await apiFetch("/api/v1/audit-events?limit=30")).json();
+      const [rows, outboxRows] = await Promise.all([
+        (await apiFetch("/api/v1/audit-events?limit=30")).json(),
+        (await apiFetch("/api/v1/audit-events/outbox?limit=30")).json(),
+      ]);
       rows.forEach((e) => {
         const tr = document.createElement("tr");
         tr.append(cell(e.id), cell(e.action), cell(e.entity_type), cell(e.entity_id), cell(e.occurred_at));
         tb.appendChild(tr);
+      });
+      outboxRows.forEach((o) => {
+        const tr = document.createElement("tr");
+        tr.append(cell(o.id), cell(o.event_type), cell(o.recipient_email), cell(o.subject), cell(o.status), cell(o.attempts));
+        obTb.appendChild(tr);
       });
     } catch (_) {
       const tr = document.createElement("tr");
@@ -481,14 +571,80 @@
     if (token) loadDashboard().catch(() => {});
   });
 
-  $("mgmt-review-btn").addEventListener("click", async () => {
+  $("resp-audit-id").addEventListener("change", () => { loadAuditResponses(); });
+
+  $("create-template-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
     try {
-      const resp = await apiFetch("/api/v1/reports/management-review/print");
-      const blob = new Blob([await resp.text()], { type: "text/html;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener");
-    } catch (e) { showMsg(e.message, true); }
+      await apiFetch("/api/v1/checklist-templates", {
+        method: "POST",
+        body: JSON.stringify({
+          factory_id: Number($("tpl-factory").value),
+          department_id: Number($("tpl-dept").value),
+          title: $("tpl-title").value.trim(),
+          items: [{ clause_ref: $("tpl-clause").value.trim(), question: $("tpl-question").value.trim(), sort_order: 1 }],
+        }),
+      });
+      $("tpl-title").value = "";
+      $("tpl-clause").value = "";
+      $("tpl-question").value = "";
+      showMsg("Checklist template created");
+      await loadChecklists();
+    } catch (err) { showMsg(err.message, true); }
   });
+
+  $("save-response-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const aid = $("resp-audit-id").value;
+    try {
+      await apiFetch(`/api/v1/audits/${aid}/checklist-responses`, {
+        method: "POST",
+        body: JSON.stringify({
+          checklist_item_id: Number($("resp-item-id").value),
+          result: $("resp-result").value,
+          evidence_note: $("resp-evidence").value.trim(),
+          action_number: $("resp-action").value.trim(),
+        }),
+      });
+      $("resp-evidence").value = "";
+      $("resp-action").value = "";
+      showMsg("Checklist response saved");
+      await loadDashboard();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("create-user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const mode = $("u-scope-mode").value;
+    const scopes = [];
+    if (mode === "factories" && $("u-factory").value) {
+      scopes.push({ factory_id: Number($("u-factory").value) });
+    } else if (mode === "factory_dept" && $("u-factory").value && $("u-dept").value) {
+      scopes.push({ factory_id: Number($("u-factory").value), department_id: Number($("u-dept").value) });
+    }
+    try {
+      await apiFetch("/api/v1/users", {
+        method: "POST",
+        body: JSON.stringify({
+          username: $("u-username").value.trim(),
+          display_name: $("u-display").value.trim(),
+          email: $("u-email").value.trim(),
+          role_key: $("u-role").value,
+          scope_mode: mode,
+          password: $("u-password").value,
+          scopes,
+        }),
+      });
+      $("u-username").value = "";
+      $("u-display").value = "";
+      $("u-email").value = "";
+      $("u-password").value = "";
+      showMsg("User created successfully");
+      await loadUsers();
+    } catch (err) { showMsg(err.message, true); }
+  });
+
+  $("mgmt-review-btn").addEventListener("click", () => { openPrintableHtml("/api/v1/reports/management-review/print"); });
 
   $("export-csv-btn").addEventListener("click", async () => {
     try {
@@ -511,7 +667,7 @@
       });
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
-      ["audits", "plans", "capa", "files", "events"].forEach((name) => {
+      ["audits", "plans", "checklists", "capa", "files", "users", "events"].forEach((name) => {
         $(`panel-${name}`).classList.toggle("hidden", name !== btn.dataset.tab);
       });
     });

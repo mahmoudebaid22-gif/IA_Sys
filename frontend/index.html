@@ -46,8 +46,10 @@
       <div class="tabs" role="tablist" aria-label="Portal Navigation">
         <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="audits" id="tab-audits">المراجعات</button>
         <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="plans" id="tab-plans">خطط التوزيع</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="checklists" id="tab-checklists">قوائم الفحص</button>
         <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="capa" id="tab-capa">الإجراءات التصحيحية (CAPA)</button>
         <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="files" id="tab-files">الأدلة والمرفقات</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="users" id="tab-users">المستخدمون</button>
         <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="events" id="tab-events">سجل التدقيق</button>
         <button type="button" class="btn btn-sec" id="mgmt-review-btn">تقرير مراجعة الإدارة (A4)</button>
         <button type="button" class="btn btn-ok" id="export-csv-btn">تصدير CSV</button>
@@ -128,7 +130,70 @@
         </table>
       </div>
 
-      <!-- Audit Events Panel -->
+      <!-- Checklists Panel -->
+      <div id="panel-checklists" class="card hidden">
+        <h3 id="hdr-checklists">قوالب وبنود قوائم الفحص (ISO 9001 Checklist)</h3>
+        <form id="create-template-form" class="form-row">
+          <select id="tpl-factory" required></select>
+          <select id="tpl-dept" required></select>
+          <input id="tpl-title" type="text" placeholder="عنوان القائمة (مثلاً: ISO 9001 الإنتاج)" required />
+          <input id="tpl-clause" type="text" placeholder="البند (7.1.5)" required />
+          <input id="tpl-question" type="text" placeholder="سؤال الفحص الميداني" required />
+          <button type="submit" class="btn">+ إنشاء قالب بند</button>
+        </form>
+        <form id="save-response-form" class="form-row">
+          <select id="resp-audit-id" required></select>
+          <select id="resp-item-id" required></select>
+          <select id="resp-result" required>
+            <option value="COMPLIANT">COMPLIANT (مطابق)</option>
+            <option value="NON_COMPLIANT">NON_COMPLIANT (غير مطابق)</option>
+            <option value="NOT_APPLICABLE">NOT_APPLICABLE (لا ينطبق)</option>
+          </select>
+          <input id="resp-evidence" type="text" placeholder="الدليل / الملاحظة" />
+          <input id="resp-action" type="text" placeholder="رقم الإجراء (إلزامي لغير المطابق)" />
+          <button type="submit" class="btn btn-ok">حفظ نتيجة البند</button>
+        </form>
+        <table>
+          <thead>
+            <tr><th>Item ID</th><th>النتيجة</th><th>الدليل / الملاحظة</th><th>رقم الإجراء</th></tr>
+          </thead>
+          <tbody id="responses-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Users Panel (Admin user.manage) -->
+      <div id="panel-users" class="card hidden">
+        <h3 id="hdr-users">إدارة المستخدمين والأدوار والنطاق</h3>
+        <form id="create-user-form" class="form-row">
+          <input id="u-username" type="text" placeholder="اسم المستخدم" required />
+          <input id="u-display" type="text" placeholder="الاسم المعروض" required />
+          <input id="u-email" type="email" placeholder="البريد الإلكتروني" />
+          <select id="u-role" required>
+            <option value="auditee">auditee</option>
+            <option value="auditor">auditor</option>
+            <option value="quality_manager">quality_manager</option>
+            <option value="viewer">viewer</option>
+            <option value="admin">admin</option>
+          </select>
+          <select id="u-scope-mode" required>
+            <option value="factory_dept">factory_dept</option>
+            <option value="factories">factories</option>
+            <option value="all">all</option>
+          </select>
+          <select id="u-factory"></select>
+          <select id="u-dept"></select>
+          <input id="u-password" type="password" placeholder="كلمة مرور (8+ أحرف)" minlength="8" required />
+          <button type="submit" class="btn">+ إضافة مستخدم</button>
+        </form>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>المستخدم</th><th>الاسم</th><th>الدور</th><th>النطاق</th><th>الحالة</th><th>إجراء</th></tr>
+          </thead>
+          <tbody id="users-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Audit Events & Outbox Panel -->
       <div id="panel-events" class="card hidden">
         <h3 id="hdr-events">سجل التدقيق المركزي</h3>
         <table>
@@ -136,6 +201,13 @@
             <tr><th>ID</th><th>الحدث</th><th>الكيان</th><th>المعرف</th><th>التوقيت (UTC)</th></tr>
           </thead>
           <tbody id="events-tbody"></tbody>
+        </table>
+        <h3 style="margin-top:18px;">صندوق إشعارات البريد (Transactional Outbox)</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>النوع</th><th>المستلم</th><th>العنوان</th><th>الحالة</th><th>المحاولات</th></tr>
+          </thead>
+          <tbody id="outbox-tbody"></tbody>
         </table>
       </div>
     </section>
