@@ -266,6 +266,11 @@ class CapaUpdate(BaseModel):
     status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|CLOSED|CANCELLED)$")
 
 
+class CapaVerify(BaseModel):
+    voe_status: str = Field(pattern=r"^(EFFECTIVE|NOT_EFFECTIVE)$")
+    voe_notes: str = Field(min_length=1, max_length=2000)
+
+
 class CapaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

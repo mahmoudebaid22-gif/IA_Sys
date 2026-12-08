@@ -225,19 +225,25 @@ def test_unified_execution_bulk_checklist_three_signatures_and_capa_voe(api_ctx)
 
     # Auditee CANNOT verify VoE (missing capa.verify -> 403)
     assert (
-        client.patch(
-            f"/api/v1/capa-actions/{capa_id}",
+        client.post(
+            f"/api/v1/capa-actions/{capa_id}/verify",
             headers=auditee1,
             json={"voe_status": "EFFECTIVE", "voe_notes": "Attempt"},
         ).status_code
         == 403
     )
 
-    # Admin verifies VoE & closes CAPA
+    # Admin explicitly verifies VoE via /verify, then closes CAPA
+    verified_capa = client.post(
+        f"/api/v1/capa-actions/{capa_id}/verify",
+        headers=admin1,
+        json={"voe_status": "EFFECTIVE", "voe_notes": "تم التحقق ميدانياً"},
+    )
+    assert verified_capa.status_code == 200, verified_capa.text
     closed_capa = client.patch(
         f"/api/v1/capa-actions/{capa_id}",
         headers=admin1,
-        json={"voe_status": "EFFECTIVE", "voe_notes": "تم التحقق ميدانياً", "status": "CLOSED"},
+        json={"status": "CLOSED"},
     )
     assert closed_capa.status_code == 200, closed_capa.text
     body = closed_capa.json()

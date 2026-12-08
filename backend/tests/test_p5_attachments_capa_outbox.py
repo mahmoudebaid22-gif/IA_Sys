@@ -155,7 +155,13 @@ def test_capa_service_lifecycle_history_preservation_and_outbox_visibility(api_c
         == 409
     )
 
-    # Closing c1 with root_cause & corrective_action succeeds and enqueues CAPA_CLOSED in outbox
+    # Explicitly verify VoE before closing c1; closing succeeds and enqueues CAPA_CLOSED in outbox
+    ver = client.post(
+        f"/api/v1/capa-actions/{c1['id']}/verify",
+        headers=admin1_hdrs,
+        json={"voe_status": "EFFECTIVE", "voe_notes": "Automated schedule verified"},
+    )
+    assert ver.status_code == 200 and ver.json()["voe_status"] == "EFFECTIVE"
     closed = client.patch(
         f"/api/v1/capa-actions/{c1['id']}",
         headers=admin1_hdrs,

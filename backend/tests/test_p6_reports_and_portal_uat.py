@@ -38,6 +38,14 @@ def test_management_review_pack_kpis_and_strict_scope(api_ctx):
         json={"audit_id": a1["id"], "action_number": "CAPA-MR-2", "description": "Duplicate"},
     ).json()
     assert (
+        client.post(
+            f"/api/v1/capa-actions/{c1['id']}/verify",
+            headers=admin1_hdrs,
+            json={"voe_status": "EFFECTIVE", "voe_notes": "Verified effective for management review"},
+        ).status_code
+        == 200
+    )
+    assert (
         client.patch(
             f"/api/v1/capa-actions/{c1['id']}",
             headers=admin1_hdrs,

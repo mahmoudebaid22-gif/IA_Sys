@@ -63,6 +63,46 @@ def create_capa_record(
     return capa
 
 
+def verify_capa_voe(
+    db: Session,
+    *,
+    current_user: AuthenticatedUser,
+    capa: CapaAction,
+    voe_status: str,
+    voe_notes: str,
+) -> CapaAction:
+    """Explicit Verification of Effectiveness (VoE) action — the ONLY path allowed to set EFFECTIVE/NOT_EFFECTIVE."""
+    if capa.status in ("CLOSED", "CANCELLED"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"CAPA in terminal status '{capa.status}' cannot be modified; history is preserved.",
+        )
+    if not has_role_permission(current_user.role_key, "capa.verify"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: capa.verify")
+    if voe_status not in ("EFFECTIVE", "NOT_EFFECTIVE"):
+        raise HTTPException(status_code=422, detail="voe_status must be EFFECTIVE or NOT_EFFECTIVE.")
+
+    clean_notes = str(voe_notes or "").strip()
+    if not clean_notes:
+        raise HTTPException(status_code=422, detail="voe_notes is required when verifying CAPA effectiveness.")
+
+    capa.voe_status = voe_status
+    capa.voe_notes = clean_notes
+    capa.voe_verified_by_user_id = current_user.id
+    capa.voe_verified_at = datetime.now(timezone.utc)
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        action="VERIFY_CAPA_VOE",
+        entity_type="capa",
+        entity_id=capa.id,
+        details={"voe_status": capa.voe_status, "voe_notes": capa.voe_notes},
+    )
+    return capa
+
+
 def update_capa_record(
     db: Session,
     *,
@@ -82,9 +122,11 @@ def update_capa_record(
             detail=f"CAPA in terminal status '{capa.status}' cannot be modified; history is preserved.",
         )
 
-    if voe_status is not None and voe_status in ("EFFECTIVE", "NOT_EFFECTIVE"):
-        if not has_role_permission(current_user.role_key, "capa.verify"):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: capa.verify")
+    if voe_status is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="VoE status cannot be modified via PATCH; use POST /api/v1/capa-actions/{id}/verify.",
+        )
 
     if new_status is not None:
         if new_status not in ALLOWED_CAPA_TRANSITIONS.get(capa.status, set()):
@@ -104,6 +146,19 @@ def update_capa_record(
                 status_code=422,
                 detail="Both root_cause and corrective_action are required before closing a CAPA.",
             )
+        if (
+            capa.voe_status != "EFFECTIVE"
+            or capa.voe_verified_by_user_id is None
+            or capa.voe_verified_at is None
+            or not str(capa.voe_notes or "").strip()
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"CAPA cannot be closed while VoE status is '{capa.voe_status}'; "
+                    "explicit EFFECTIVE verification with notes is required first."
+                ),
+            )
 
     if root_cause is not None:
         capa.root_cause = root_cause
@@ -115,19 +170,10 @@ def update_capa_record(
         capa.due_date = due_date.strip()
     if voe_notes is not None:
         capa.voe_notes = voe_notes.strip()
-    if voe_status is not None:
-        capa.voe_status = voe_status
-        if voe_status in ("EFFECTIVE", "NOT_EFFECTIVE"):
-            capa.voe_verified_by_user_id = current_user.id
-            capa.voe_verified_at = datetime.now(timezone.utc)
     if new_status is not None:
         capa.status = new_status
         if new_status == "CLOSED":
             capa.closed_at = datetime.now(timezone.utc)
-            if capa.voe_status == "PENDING":
-                capa.voe_status = "EFFECTIVE"
-                capa.voe_verified_by_user_id = current_user.id
-                capa.voe_verified_at = capa.closed_at
 
     record_audit_event(
         db,

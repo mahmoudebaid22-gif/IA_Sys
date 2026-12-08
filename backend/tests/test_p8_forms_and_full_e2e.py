@@ -91,12 +91,20 @@ def test_full_end_to_end_pilot_journey_with_f01_f02_f03_f04_and_scope(api_ctx):
     complete_required_signatures(client, ids["org1_id"], aid, admin1_hdrs, auditee1_hdrs)
     assert client.post(f"/api/v1/audits/{aid}/close", headers=admin1_hdrs).status_code == 200
 
-    # 5. Create & Close CAPA
+    # 5. Create, Verify VoE, & Close CAPA
     capa = client.post(
         "/api/v1/capa-actions",
         headers=admin1_hdrs,
         json={"audit_id": aid, "action_number": "CAPA-E2E-01", "description": "تحديث تعليمات خط 2"},
     ).json()
+    assert (
+        client.post(
+            f"/api/v1/capa-actions/{capa['id']}/verify",
+            headers=admin1_hdrs,
+            json={"voe_status": "EFFECTIVE", "voe_notes": "تم التحقق الميداني من فعالية الإجراء"},
+        ).status_code
+        == 200
+    )
     assert (
         client.patch(
             f"/api/v1/capa-actions/{capa['id']}",

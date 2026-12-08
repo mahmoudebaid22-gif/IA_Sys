@@ -10,8 +10,8 @@ from backend.app.api.deps import (
     user_in_scope,
 )
 from backend.app.models.entities import Audit, CapaAction
-from backend.app.schemas.common import CapaCreate, CapaOut, CapaUpdate
-from backend.app.services.capa_service import create_capa_record, update_capa_record
+from backend.app.schemas.common import CapaCreate, CapaOut, CapaUpdate, CapaVerify
+from backend.app.services.capa_service import create_capa_record, update_capa_record, verify_capa_voe
 
 router = APIRouter(prefix="/capa-actions", tags=["capa"])
 
@@ -90,6 +90,34 @@ def update_capa(
         voe_status=payload.voe_status,
         voe_notes=payload.voe_notes,
         new_status=payload.status,
+    )
+    db.commit()
+    db.refresh(capa)
+    return capa
+
+
+@router.post("/{capa_id}/verify", response_model=CapaOut)
+def verify_capa(
+    capa_id: int,
+    payload: CapaVerify,
+    current_user: AuthenticatedUser = Depends(require_permission("capa.verify")),
+    db: Session = Depends(get_db),
+):
+    capa = db.get(CapaAction, capa_id)
+    if capa is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CAPA not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=capa.organization_id,
+        target_factory_id=capa.factory_id,
+        target_department_id=capa.department_id,
+    )
+    capa = verify_capa_voe(
+        db,
+        current_user=current_user,
+        capa=capa,
+        voe_status=payload.voe_status,
+        voe_notes=payload.voe_notes,
     )
     db.commit()
     db.refresh(capa)

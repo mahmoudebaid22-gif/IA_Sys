@@ -194,6 +194,12 @@ def test_audit_optimistic_locking_signature_identity_and_close_lifecycle(api_ctx
         ).status_code
         == 403
     )
+    ver_capa = client.post(
+        f"/api/v1/capa-actions/{capa['id']}/verify",
+        headers=admin1_hdrs,
+        json={"voe_status": "EFFECTIVE", "voe_notes": "Calibration verified on floor"},
+    )
+    assert ver_capa.status_code == 200 and ver_capa.json()["voe_status"] == "EFFECTIVE"
     upd_capa = client.patch(
         f"/api/v1/capa-actions/{capa['id']}",
         headers=admin1_hdrs,
