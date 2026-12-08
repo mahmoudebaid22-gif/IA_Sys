@@ -152,6 +152,12 @@
     quality_manager: "qa_manager",
   };
 
+  const SIGN_SLOT_LABELS_AR = {
+    auditor: "المراجع الداخلي (Auditor)",
+    auditee: "الجهة المراجع عليها (Auditee)",
+    qa_manager: "مدير توكيد الجودة (QA Manager)",
+  };
+
   function eligibleSignSlotForRole(roleKey) {
     const key = String(roleKey || "").toLowerCase().trim();
     return Object.prototype.hasOwnProperty.call(ROLE_TO_SIGN_SLOT, key)
@@ -159,16 +165,92 @@
       : null;
   }
 
+  function initSigFormSelectLabels() {
+    const sel = $("exec-sig-form-code");
+    if (!sel) return;
+    const labels = {
+      "IMP-IA-F04": "IMP-IA-F04 — التقرير الرسمي (إلزامي للإغلاق)",
+      "IMP-IA-F03": "IMP-IA-F03 — قائمة الفحص (اختياري)",
+      "IMP-IA-F02": "IMP-IA-F02 — إخطار المراجعة (اختياري)",
+    };
+    Array.from(sel.options).forEach((opt) => {
+      if (Object.prototype.hasOwnProperty.call(labels, opt.value)) {
+        opt.textContent = labels[opt.value];
+      }
+    });
+    sel.value = "IMP-IA-F04";
+  }
+
+  function humanizeSlotCodes(text) {
+    return String(text || "").replace(/IMP-IA-F0[234]:(auditor|auditee|qa_manager)/g, (_, rk) => {
+      return SIGN_SLOT_LABELS_AR[rk] || rk;
+    });
+  }
+
   function formatSignError(err) {
     const status = err && err.status;
-    const detail = err && err.message ? String(err.message) : "";
+    const detail = err && err.message ? humanizeSlotCodes(err.message) : "";
     if (status === 403) {
-      return `غير مصرح لك بالتوقيع على هذه الخانة أو خارج نطاق الصلاحية (403)${detail ? ": " + detail : ""}`;
+      return `غير مصرح لك بهذا الإجراء أو خارج نطاق الصلاحية (403)${detail ? ": " + detail : ""}`;
     }
     if (status === 409) {
-      return `لا يمكن التوقيع: الخانة موقّعة مسبقاً أو المراجعة مغلقة؛ استخدم إعادة الفتح للاستبدال (409)${detail ? ": " + detail : ""}`;
+      return `تعارض في حالة التوقيع أو المراجعة (409)${detail ? ": " + detail : ""}`;
     }
-    return detail || "تعذّر إتمام التوقيع";
+    if (status === 422) {
+      return `لا يمكن الإغلاق قبل استيفاء المتطلبات الناقصة (422)${detail ? ": " + detail : ""}`;
+    }
+    return detail || "تعذّر إتمام العملية";
+  }
+
+  function renderSignatureStatusBanner(sigStatus, isClosed) {
+    const sigGrid = $("exec-signatures-grid");
+    if (!sigGrid) return;
+    let banner = $("exec-sig-status-line");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "exec-sig-status-line";
+      banner.style.fontSize = "13px";
+      banner.style.fontWeight = "600";
+      banner.style.margin = "8px 0 10px 0";
+      banner.style.padding = "8px 12px";
+      banner.style.borderRadius = "8px";
+      sigGrid.parentNode.insertBefore(banner, sigGrid);
+    }
+
+    const closeBtn = $("exec-close-audit-btn");
+    const missing = (sigStatus && Array.isArray(sigStatus.missing)) ? sigStatus.missing : [];
+    const isComplete = Boolean(sigStatus && sigStatus.is_complete);
+    const missingLabels = missing.map((m) => SIGN_SLOT_LABELS_AR[m.role_key] || m.role_key);
+
+    if (isClosed) {
+      banner.style.background = "#ecfdf5";
+      banner.style.color = "#065f46";
+      banner.textContent = "المراجعة مغلقة ومعتمدة بجميع التوقيعات الإلزامية.";
+      if (closeBtn) {
+        closeBtn.disabled = true;
+        closeBtn.title = "";
+      }
+      return;
+    }
+
+    if (!isComplete) {
+      const reasonText = `التوقيعات الإلزامية الناقصة قبل الإغلاق: ${missingLabels.join("، ")}`;
+      banner.style.background = "#fef3c7";
+      banner.style.color = "#92400e";
+      banner.textContent = reasonText;
+      if (closeBtn) {
+        closeBtn.disabled = true;
+        closeBtn.title = `لا يمكن إغلاق المراجعة قبل اكتمال ${reasonText}`;
+      }
+    } else {
+      banner.style.background = "#ecfdf5";
+      banner.style.color = "#065f46";
+      banner.textContent = "اكتملت جميع التوقيعات الإلزامية — المراجعة جاهزة للإغلاق.";
+      if (closeBtn) {
+        closeBtn.disabled = false;
+        closeBtn.title = "";
+      }
+    }
   }
 
   function applyLang() {
@@ -939,13 +1021,17 @@
     });
   }
 
-  async function openAuditWorkspace(auditId) {
-    const [audit, responses, sigs] = await Promise.all([
+  async function openAuditWorkspace(auditId, preserveForm = false) {
+    const [audit, responses, sigs, sigStatus] = await Promise.all([
       (await apiFetch(`/api/v1/audits/${auditId}`)).json(),
       (await apiFetch(`/api/v1/audits/${auditId}/checklist-responses`)).json(),
       (await apiFetch(`/api/v1/audits/${auditId}/signatures`)).json(),
+      (await apiFetch(`/api/v1/audits/${auditId}/signature-status`)).json(),
     ]);
     activeExecAudit = audit;
+    if (!preserveForm) {
+      $("exec-sig-form-code").value = "IMP-IA-F04";
+    }
 
     const fac = cachedFactories.find((f) => f.id === audit.factory_id);
     const dept = cachedDepartments.find((d) => d.id === audit.department_id);
@@ -1021,6 +1107,7 @@
 
     // 2. 3-Role Signature Panel (auditor, auditee, qa_manager)
     activeExecSigs = sigs;
+    renderSignatureStatusBanner(sigStatus, isClosed);
     renderExecSignatures(audit, sigs, isClosed);
 
     // 3. Linked CAPAs for this audit
@@ -1094,7 +1181,7 @@
             });
             showMsg(`تم التوقيع بنجاح (${allowedSlot})`);
             await loadDashboard();
-            await openAuditWorkspace(audit.id);
+            await openAuditWorkspace(audit.id, true);
           } catch (e) { showMsg(formatSignError(e), true); }
         };
         slot.appendChild(signBtn);
@@ -1153,7 +1240,7 @@
             await apiFetch(`/api/v1/audits/${a.id}/close`, { method: "POST" });
             showMsg(`Closed audit #${a.id}`);
             await loadDashboard();
-          } catch (e) { showMsg(e.message, true); }
+          } catch (e) { showMsg(formatSignError(e), true); }
         };
         actTd.appendChild(closeBtn);
       } else {
@@ -1764,7 +1851,7 @@
       showMsg(`تم إغلاق المراجعة #${activeExecAudit.id}`);
       await loadDashboard();
       await openAuditWorkspace(activeExecAudit.id);
-    } catch (err) { showMsg(err.message, true); }
+    } catch (err) { showMsg(formatSignError(err), true); }
   });
 
   $("exec-reopen-audit-btn").addEventListener("click", async () => {
@@ -2107,6 +2194,7 @@
   });
 
   applyLang();
+  initSigFormSelectLabels();
   if (token) {
     loadDashboard().catch(() => showLogin());
   } else {
