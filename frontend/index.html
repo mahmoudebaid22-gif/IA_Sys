@@ -6,7 +6,7 @@
   <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
   <link rel="stylesheet" href="/assets/fonts/fonts_inlined.css" />
   <link rel="stylesheet" href="/assets/vendor/fontawesome.all.min.css" />
-  <link rel="stylesheet" href="/portal/styles.css?v=20261208c" />
+  <link rel="stylesheet" href="/portal/styles.css?v=20261208d" />
 </head>
 <body>
   <!-- Login View -->
@@ -371,6 +371,28 @@
               <tbody id="exec-capa-tbody"></tbody>
             </table>
           </div>
+
+          <div id="exec-sig-history-box" class="hidden" style="margin-top:16px;">
+            <div class="section-head">
+              <h4>4. سجل إعادة الفتح وأرشيف التوقيعات السابقة</h4>
+            </div>
+            <div class="table-wrap" style="margin-bottom:10px;">
+              <table>
+                <thead>
+                  <tr><th>ID</th><th>الإصدار السابق</th><th>سبب إعادة الفتح</th><th>بواسطة المستخدم</th><th>التاريخ</th></tr>
+                </thead>
+                <tbody id="exec-reopen-logs-tbody"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>النموذج</th><th>الدور</th><th>الموقّع (User ID)</th><th>رقم إعادة الفتح</th><th>تاريخ التوقيع</th><th>تاريخ الأرشفة</th></tr>
+                </thead>
+                <tbody id="exec-sig-history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -424,7 +446,10 @@
 
       <!-- CAPA Panel -->
       <div id="panel-capa" class="card hidden">
-        <div class="section-head"><h3 id="hdr-capa">سجل الإجراءات التصحيحية (CAPA & VoE)</h3></div>
+        <div class="section-head">
+          <h3 id="hdr-capa">سجل الإجراءات التصحيحية (CAPA & VoE)</h3>
+          <button type="button" class="btn btn-warn btn-sm hidden" id="capa-sla-escalate-btn">فحص تأخر التحقق (SLA)</button>
+        </div>
         <form id="create-capa-form" class="form-row">
           <select id="capa-audit-id" required></select>
           <input id="capa-num" type="text" placeholder="رقم الإجراء (CAPA-01)" required />
@@ -655,6 +680,6 @@
   </div>
 
   <script src="/assets/vendor/chart.umd.min.js"></script>
-  <script src="/portal/app.js?v=20261208c"></script>
+  <script src="/portal/app.js?v=20261208d"></script>
 </body>
 </html>

@@ -40,7 +40,7 @@
       mgmtReview: "تقرير مراجعة الإدارة (A4)",
       exportCsv: "تصدير CSV",
       allLabel: "الكل",
-      kpis: ["إجمالي الخطط", "الخطط المعتمدة", "إجمالي المراجعات", "المراجعات المغلقة", "CAPA مفتوحة", "نسبة الإنجاز %"],
+      kpis: ["إجمالي الخطط", "الخطط المعتمدة", "إجمالي المراجعات", "المراجعات المغلقة", "CAPA مفتوحة", "بانتظار التحقق (VoE)", "نسبة الإنجاز %"],
       dashKpis: ["معدل إغلاق الخطة", "مؤشر المطابقة الفنية", "حالات عدم المطابقة & CAPA", "اعتماد الخطط الربعية", "اكتمال التوقيعات الرقمية"],
     },
     en: {
@@ -62,7 +62,7 @@
       mgmtReview: "Management Review (A4)",
       exportCsv: "Export CSV",
       allLabel: "All",
-      kpis: ["Total Plans", "Approved Plans", "Total Audits", "Closed Audits", "Open CAPAs", "Completion %"],
+      kpis: ["Total Plans", "Approved Plans", "Total Audits", "Closed Audits", "Open CAPAs", "Pending VoE", "Completion %"],
       dashKpis: ["Audit Closure Rate", "ISO Compliance Rate", "Non-Conformities & CAPA", "Approved Plans", "Digital Signatures"],
     },
   };
@@ -1062,8 +1062,13 @@
       kpis.total_audits,
       kpis.closed_audits,
       kpis.open_capas,
+      kpis.pending_verification_capas ?? 0,
       `${kpis.audit_completion_pct}%`,
     ];
+    if ($("capa-sla-escalate-btn")) {
+      const canEscalate = me.role_key === "admin" || me.role_key === "quality_manager";
+      $("capa-sla-escalate-btn").classList.toggle("hidden", !canEscalate);
+    }
     const grid = $("kpi-grid");
     grid.innerHTML = "";
     labels.forEach((lbl, i) => {
@@ -1183,6 +1188,33 @@
         actTd.appendChild(startBtn);
 
         if (activePlanForItems.status !== "APPROVED") {
+          const editItemBtn = document.createElement("button");
+          editItemBtn.className = "btn btn-sec btn-sm";
+          editItemBtn.textContent = "تعديل";
+          editItemBtn.onclick = async () => {
+            const vals = await openFormModal({
+              title: `تعديل صف الخطة #${it.id}`,
+              fields: [
+                { name: "auditor_name", label: "اسم المراجع الداخلي", value: it.auditor_name || "", required: true },
+                { name: "auditor_dept", label: "إدارة المراجع", value: it.auditor_dept || "" },
+                { name: "audit_number", label: "رقم المراجعة", value: it.audit_number || "", required: true },
+                { name: "planned_date", label: "التاريخ المخطط", type: "date", value: (it.planned_date || "").slice(0, 10) },
+                { name: "notes", label: "ملاحظات", type: "textarea", value: it.notes || "" },
+              ],
+              submitText: "حفظ التعديلات",
+            });
+            if (!vals) return;
+            try {
+              await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items/${it.id}`, {
+                method: "PATCH",
+                body: JSON.stringify(vals),
+              });
+              showMsg(`تم تحديث صف الخطة #${it.id}`);
+              await loadPlanItems();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(editItemBtn);
+
           const delBtn = document.createElement("button");
           delBtn.className = "btn btn-err btn-sm";
           delBtn.textContent = "حذف";
@@ -1214,6 +1246,50 @@
       (await apiFetch(`/api/v1/audits/${auditId}/signatures`)).json(),
       (await apiFetch(`/api/v1/audits/${auditId}/signature-status`)).json(),
     ]);
+    let reopenLogs = [];
+    let sigHistory = [];
+    try {
+      reopenLogs = await (await apiFetch(`/api/v1/audits/${auditId}/reopen-logs`)).json();
+    } catch (_) {}
+    try {
+      sigHistory = await (await apiFetch(`/api/v1/audits/${auditId}/signature-history`)).json();
+    } catch (_) {}
+    const histBox = $("exec-sig-history-box");
+    if (histBox) {
+      const hasHistory = reopenLogs.length > 0 || sigHistory.length > 0;
+      histBox.classList.toggle("hidden", !hasHistory);
+      const rTb = $("exec-reopen-logs-tbody");
+      if (rTb) {
+        rTb.innerHTML = "";
+        reopenLogs.forEach((rl) => {
+          const tr = document.createElement("tr");
+          tr.append(
+            cell(rl.id),
+            cell(`v${rl.previous_version}`),
+            cell(rl.reason),
+            cell(rl.reopened_by_user_id),
+            cell(String(rl.reopened_at || "").slice(0, 16).replace("T", " "))
+          );
+          rTb.appendChild(tr);
+        });
+      }
+      const hTb = $("exec-sig-history-tbody");
+      if (hTb) {
+        hTb.innerHTML = "";
+        sigHistory.forEach((sh) => {
+          const tr = document.createElement("tr");
+          tr.append(
+            cell(sh.form_code),
+            cell(sh.role_key),
+            cell(sh.signer_user_id),
+            cell(`#${sh.reopen_log_id}`),
+            cell(String(sh.signed_at || "").slice(0, 16).replace("T", " ")),
+            cell(String(sh.archived_at || "").slice(0, 16).replace("T", " "))
+          );
+          hTb.appendChild(tr);
+        });
+      }
+    }
     activeExecAudit = audit;
     if (!preserveForm) {
       $("exec-sig-form-code").value = "IMP-IA-F04";
@@ -2008,6 +2084,35 @@
         actTd.appendChild(dossierBtn);
 
         if (canManage) {
+          const editAudBtn = document.createElement("button");
+          editAudBtn.className = "btn btn-sec btn-sm";
+          editAudBtn.textContent = "تعديل";
+          editAudBtn.onclick = async () => {
+            const vals = await openFormModal({
+              title: `تعديل بيانات المراجع (${au.full_name})`,
+              fields: [
+                { name: "full_name", label: "الاسم بالكامل", value: au.full_name || "", required: true },
+                { name: "emp_code", label: "كود الموظف", value: au.emp_code || "" },
+                { name: "job_title", label: "الوظيفة", value: au.job_title || "" },
+                { name: "auditor_dept", label: "الإدارة", value: au.auditor_dept || "" },
+                { name: "team_role", label: "الدور بالفريق", value: au.team_role || "" },
+                { name: "qualification_degree", label: "المؤهل", value: au.qualification_degree || "" },
+                { name: "qualification_status", label: "حالة التأهيل", value: au.qualification_status || "" },
+              ],
+              submitText: "حفظ التعديلات",
+            });
+            if (!vals) return;
+            try {
+              await apiFetch(`/api/v1/auditors/${au.id}`, {
+                method: "PATCH",
+                body: JSON.stringify(vals),
+              });
+              showMsg(`تم تحديث بيانات المراجع #${au.id}`);
+              await loadQualifications();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(editAudBtn);
+
           const delBtn = document.createElement("button");
           delBtn.className = "btn btn-err btn-sm";
           delBtn.textContent = "حذف";
@@ -2247,6 +2352,16 @@
     $("capa-items-close-btn").addEventListener("click", () => {
       activeCapaForItems = null;
       $("capa-items-section").classList.add("hidden");
+    });
+  }
+
+  if ($("capa-sla-escalate-btn")) {
+    $("capa-sla-escalate-btn").addEventListener("click", async () => {
+      try {
+        const res = await (await apiFetch("/api/v1/capa-actions/escalate-overdue-voe", { method: "POST" })).json();
+        showMsg(`تم فحص تأخر التحقق (${res.checked_date}): ${res.overdue_count} إجراء متأخر تم تصعيده في صندوق الإشعارات.`);
+        await loadEvents();
+      } catch (err) { showMsg(err.message, true); }
     });
   }
 
