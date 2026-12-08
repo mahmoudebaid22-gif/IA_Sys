@@ -66,7 +66,7 @@ def test_controlled_reopen_requires_permission_reason_and_clears_signatures(api_
     aid = audit["id"]
 
     # Sign & close
-    assert client.post(f"/api/v1/audits/{aid}/signatures", headers=admin_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditor"}).status_code == 201
+    assert client.post(f"/api/v1/audits/{aid}/signatures", headers=auditee_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditee"}).status_code == 201
     assert client.post(f"/api/v1/audits/{aid}/close", headers=admin_hdrs).status_code == 200
 
     # Auditee cannot reopen (403)

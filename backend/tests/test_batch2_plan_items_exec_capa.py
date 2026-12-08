@@ -81,11 +81,12 @@ def test_plan_items_crud_launch_audit_and_auto_complete_on_close(api_ctx):
     assert client.post(f"/api/v1/audit-plans/{plan['id']}/items/{item1['id']}/start-audit", headers=admin1).status_code == 409
 
     # Sign & close audit -> linked plan item auto-completes with actual_date
+    auditee1_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     assert (
         client.post(
             f"/api/v1/audits/{audit['id']}/signatures",
-            headers=admin1,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditor"},
+            headers=auditee1_hdrs,
+            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
         ).status_code
         == 201
     )
@@ -165,8 +166,42 @@ def test_unified_execution_bulk_checklist_three_signatures_and_capa_voe(api_ctx)
     assert capas[0]["action_number"] == "CAPA-B2-01"
     assert capas[0]["voe_status"] == "PENDING"
 
-    # 3-Role Signatures (auditor, auditee, qa_manager)
-    for role_key, hdrs in (("auditor", admin1), ("auditee", auditee1), ("qa_manager", admin1)):
+    # 3-Role Signatures (auditor, auditee, qa_manager) using distinct eligible signers
+    assert (
+        client.post(
+            "/api/v1/users",
+            headers=admin1,
+            json={
+                "username": "auditor_b2",
+                "display_name": "Auditor B2",
+                "email": "auditor_b2@example.local",
+                "role_key": "auditor",
+                "scope_mode": "all",
+                "password": "AuditorPass1!",
+                "scopes": [],
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/users",
+            headers=admin1,
+            json={
+                "username": "qm_b2",
+                "display_name": "QA Manager B2",
+                "email": "qm_b2@example.local",
+                "role_key": "quality_manager",
+                "scope_mode": "all",
+                "password": "QmPassword1!",
+                "scopes": [],
+            },
+        ).status_code
+        == 201
+    )
+    auditor_b2 = _login(client, ids["org1_id"], "auditor_b2", "AuditorPass1!")
+    qm_b2 = _login(client, ids["org1_id"], "qm_b2", "QmPassword1!")
+    for role_key, hdrs in (("auditor", auditor_b2), ("auditee", auditee1), ("qa_manager", qm_b2)):
         s = client.post(
             f"/api/v1/audits/{aid}/signatures",
             headers=hdrs,

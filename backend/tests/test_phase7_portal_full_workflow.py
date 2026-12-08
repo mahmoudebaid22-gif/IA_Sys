@@ -30,7 +30,7 @@ def test_a4_printable_report_escapes_xss_and_enforces_scope(api_ctx):
             "summary_notes": "<script>alert('xss')</script> Verified ISO clause",
         },
     ).json()
-    client.post(f"/api/v1/audits/{a1['id']}/signatures", headers=admin1_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditor"})
+    assert client.post(f"/api/v1/audits/{a1['id']}/signatures", headers=auditee1_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditee"}).status_code == 201
     client.post(
         "/api/v1/capa-actions",
         headers=admin1_hdrs,

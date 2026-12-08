@@ -152,8 +152,25 @@ def test_audit_optimistic_locking_signature_identity_and_close_lifecycle(api_ctx
     )
     assert (
         client.post(
-            f"/api/v1/audits/{aid}/signatures",
+            "/api/v1/users",
             headers=admin1_hdrs,
+            json={
+                "username": "qm_api1",
+                "display_name": "QA Manager 1",
+                "email": "qm1@example.local",
+                "role_key": "quality_manager",
+                "scope_mode": "all",
+                "password": "QmPassword1!",
+                "scopes": [],
+            },
+        ).status_code
+        == 201
+    )
+    qm1_hdrs = _login(client, ids["org1_id"], "qm_api1", "QmPassword1!")
+    assert (
+        client.post(
+            f"/api/v1/audits/{aid}/signatures",
+            headers=qm1_hdrs,
             json={"form_code": "IMP-IA-F04", "role_key": "qa_manager"},
         ).status_code
         == 409

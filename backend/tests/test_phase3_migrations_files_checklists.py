@@ -97,7 +97,8 @@ def test_checklist_templates_and_frozen_responses_after_close(api_ctx):
     assert r1.status_code == 201 and r1.json()["result"] == "NON_COMPLIANT"
 
     # Sign & close audit
-    assert client.post(f"/api/v1/audits/{aid}/signatures", headers=admin_hdrs, json={"form_code": "IMP-IA-F03", "role_key": "auditor"}).status_code == 201
+    auditee_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
+    assert client.post(f"/api/v1/audits/{aid}/signatures", headers=auditee_hdrs, json={"form_code": "IMP-IA-F03", "role_key": "auditee"}).status_code == 201
     assert client.post(f"/api/v1/audits/{aid}/close", headers=admin_hdrs).status_code == 200
 
     # Post-close response modification is rejected

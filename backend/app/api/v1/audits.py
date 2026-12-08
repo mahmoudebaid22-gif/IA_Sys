@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import (
@@ -30,6 +31,7 @@ from backend.app.services.audit_workflow import (
     transition_reopen_atomic,
     validate_transition,
 )
+from backend.app.services.signature_rules import assert_can_sign, record_sign_denied
 
 router = APIRouter(prefix="/audits", tags=["audits"])
 
@@ -199,43 +201,37 @@ def sign_audit(
     audit = db.get(Audit, audit_id)
     if audit is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
-    assert_in_scope(
-        current_user,
-        target_org_id=audit.organization_id,
-        target_factory_id=audit.factory_id,
-        target_department_id=audit.department_id,
-    )
-    if audit.status == "CLOSED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Closed audit cannot be signed.")
+    assert_can_sign(db, current_user, audit, payload.role_key, form_code=payload.form_code)
     validate_transition(audit.status, "PENDING_SIGNATURES")
 
     snapshot = build_canonical_audit_snapshot(db, audit, payload.form_code)
     p_hash = compute_canonical_hash(snapshot)
-    existing = db.execute(
-        select(AuditSignature).where(
-            AuditSignature.audit_id == audit.id,
-            AuditSignature.form_code == payload.form_code,
-            AuditSignature.role_key == payload.role_key,
-        )
-    ).scalar_one_or_none()
-
-    if existing:
-        existing.signer_user_id = current_user.id
-        existing.payload_hash = p_hash
-        existing.signed_at = datetime.now(timezone.utc)
-        sig = existing
-    else:
-        sig = AuditSignature(
-            organization_id=audit.organization_id,
-            audit_id=audit.id,
-            form_code=payload.form_code,
-            role_key=payload.role_key,
-            signer_user_id=current_user.id,
-            payload_hash=p_hash,
-        )
-        db.add(sig)
+    sig = AuditSignature(
+        organization_id=audit.organization_id,
+        audit_id=audit.id,
+        form_code=payload.form_code,
+        role_key=payload.role_key,
+        signer_user_id=current_user.id,
+        payload_hash=p_hash,
+    )
+    db.add(sig)
     audit.status = "PENDING_SIGNATURES"
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        record_sign_denied(
+            db,
+            user=current_user,
+            audit=audit,
+            role_key=payload.role_key,
+            form_code=payload.form_code,
+            reason="SLOT_ALREADY_SIGNED",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Signature slot is already signed; reopen the audit to replace signatures.",
+        )
     record_audit_event(
         db,
         organization_id=current_user.organization_id,

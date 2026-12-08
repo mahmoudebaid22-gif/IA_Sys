@@ -30,7 +30,7 @@ def test_kpis_and_csv_export_strictly_scoped(api_ctx):
         json={"factory_id": ids["f2_id"], "department_id": ids["d2_id"], "audit_number": "IA-KPI-2"},
     )
     # Sign & close a1
-    client.post(f"/api/v1/audits/{a1['id']}/signatures", headers=admin1_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditor"})
+    assert client.post(f"/api/v1/audits/{a1['id']}/signatures", headers=auditee1_hdrs, json={"form_code": "IMP-IA-F04", "role_key": "auditee"}).status_code == 201
     client.post(f"/api/v1/audits/{a1['id']}/close", headers=admin1_hdrs)
 
     # Org1 admin sees both audits (1 closed / 2 total = 50.0%)

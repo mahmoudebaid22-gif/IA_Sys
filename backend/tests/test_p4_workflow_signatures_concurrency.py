@@ -145,11 +145,12 @@ def test_close_rejects_missing_action_number_and_tampered_signed_payload(api_ctx
         ).status_code
         == 201
     )
+    auditee_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     assert (
         client.post(
             f"/api/v1/audits/{a1['id']}/signatures",
-            headers=admin_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditor"},
+            headers=auditee_hdrs,
+            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
         ).status_code
         == 201
     )
@@ -164,8 +165,8 @@ def test_close_rejects_missing_action_number_and_tampered_signed_payload(api_ctx
     assert (
         client.post(
             f"/api/v1/audits/{a2['id']}/signatures",
-            headers=admin_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditor"},
+            headers=auditee_hdrs,
+            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
         ).status_code
         == 201
     )
@@ -193,11 +194,12 @@ def test_concurrent_close_allows_exactly_one_winner(api_ctx):
         json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P4-RACE"},
     ).json()
     aid = audit["id"]
+    auditee_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     assert (
         client.post(
             f"/api/v1/audits/{aid}/signatures",
-            headers=admin_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditor"},
+            headers=auditee_hdrs,
+            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
         ).status_code
         == 201
     )
