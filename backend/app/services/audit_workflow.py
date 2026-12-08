@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, insert, literal, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.models.entities import (
@@ -14,6 +14,7 @@ from backend.app.models.entities import (
     AuditReopenLog,
     AuditResponse,
     AuditSignature,
+    AuditSignatureHistory,
     StoredFile,
 )
 
@@ -257,13 +258,40 @@ def transition_reopen_atomic(db: Session, audit: Audit, *, actor_user_id: int, r
             detail="Concurrent modification detected while reopening audit.",
         )
 
-    db.add(
-        AuditReopenLog(
-            organization_id=audit.organization_id,
-            audit_id=audit.id,
-            reopened_by_user_id=actor_user_id,
-            reason=reason.strip(),
-            previous_version=prev_ver,
+    reopen_log = AuditReopenLog(
+        organization_id=audit.organization_id,
+        audit_id=audit.id,
+        reopened_by_user_id=actor_user_id,
+        reason=reason.strip(),
+        previous_version=prev_ver,
+    )
+    db.add(reopen_log)
+    db.flush()
+
+    db.execute(
+        insert(AuditSignatureHistory).from_select(
+            [
+                "organization_id",
+                "audit_id",
+                "reopen_log_id",
+                "form_code",
+                "role_key",
+                "signer_user_id",
+                "payload_hash",
+                "signed_at",
+                "archived_at",
+            ],
+            select(
+                AuditSignature.organization_id,
+                AuditSignature.audit_id,
+                literal(reopen_log.id),
+                AuditSignature.form_code,
+                AuditSignature.role_key,
+                AuditSignature.signer_user_id,
+                AuditSignature.payload_hash,
+                AuditSignature.signed_at,
+                literal(now),
+            ).where(AuditSignature.audit_id == audit.id),
         )
     )
     db.execute(delete(AuditSignature).where(AuditSignature.audit_id == audit.id))

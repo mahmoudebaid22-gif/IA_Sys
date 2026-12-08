@@ -233,6 +233,21 @@ class AuditSignatureStatusOut(BaseModel):
     is_complete: bool
 
 
+class AuditSignatureHistoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    audit_id: int
+    reopen_log_id: int
+    form_code: str
+    role_key: str
+    signer_user_id: int
+    payload_hash: str
+    signed_at: datetime
+    archived_at: datetime
+
+
 class CapaCreate(BaseModel):
     audit_id: int
     action_number: str = Field(min_length=1, max_length=64)

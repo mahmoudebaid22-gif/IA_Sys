@@ -13,7 +13,15 @@ from backend.app.api.deps import (
     require_permission,
     user_in_scope,
 )
-from backend.app.models.entities import Audit, AuditPlan, AuditPlanItem, AuditReopenLog, AuditSignature, Department
+from backend.app.models.entities import (
+    Audit,
+    AuditPlan,
+    AuditPlanItem,
+    AuditReopenLog,
+    AuditSignature,
+    AuditSignatureHistory,
+    Department,
+)
 from backend.app.schemas.common import (
     AuditCreate,
     AuditDraftUpdate,
@@ -21,6 +29,7 @@ from backend.app.schemas.common import (
     AuditReopenLogOut,
     AuditReopenRequest,
     AuditSignatureCreate,
+    AuditSignatureHistoryOut,
     AuditSignatureOut,
     AuditSignatureStatusOut,
 )
@@ -355,6 +364,36 @@ def list_reopen_logs(
     )
     rows = (
         db.execute(select(AuditReopenLog).where(AuditReopenLog.audit_id == audit.id).order_by(AuditReopenLog.id.asc()))
+        .scalars()
+        .all()
+    )
+    return list(rows)
+
+
+@router.get("/{audit_id}/signature-history", response_model=list[AuditSignatureHistoryOut])
+def list_signature_history(
+    audit_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("audit_log.view")),
+    db: Session = Depends(get_db),
+):
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+    rows = (
+        db.execute(
+            select(AuditSignatureHistory)
+            .where(
+                AuditSignatureHistory.organization_id == current_user.organization_id,
+                AuditSignatureHistory.audit_id == audit.id,
+            )
+            .order_by(AuditSignatureHistory.id.asc())
+        )
         .scalars()
         .all()
     )

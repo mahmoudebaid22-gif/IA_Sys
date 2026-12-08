@@ -164,6 +164,21 @@ class AuditSignature(Base):
     signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class AuditSignatureHistory(Base):
+    __tablename__ = "audit_signature_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    audit_id: Mapped[int] = mapped_column(ForeignKey("audits.id"), nullable=False, index=True)
+    reopen_log_id: Mapped[int] = mapped_column(ForeignKey("audit_reopen_logs.id"), nullable=False, index=True)
+    form_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    role_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    signer_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    payload_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class CapaAction(Base):
     __tablename__ = "capa_actions"
 
