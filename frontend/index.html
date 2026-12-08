@@ -606,6 +606,30 @@
     </main>
   </section>
 
+  <!-- Unified Enterprise Modal Dialog (replaces all native prompt/confirm) -->
+  <div id="app-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="app-modal-title" class="modal-title"></h3>
+          <p id="app-modal-subtitle" class="modal-subtitle hidden"></p>
+        </div>
+        <button type="button" id="app-modal-close" class="modal-close-btn" aria-label="إغلاق">&times;</button>
+      </div>
+      <form id="app-modal-form" novalidate>
+        <div class="modal-body">
+          <div id="app-modal-error" class="msg msg-err hidden" role="alert"></div>
+          <p id="app-modal-message" class="modal-message hidden"></p>
+          <div id="app-modal-fields" class="modal-fields"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="app-modal-cancel" class="btn btn-sec">إلغاء</button>
+          <button type="submit" id="app-modal-submit" class="btn">حفظ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="/assets/vendor/chart.umd.min.js"></script>
   <script src="/portal/app.js"></script>
 </body>

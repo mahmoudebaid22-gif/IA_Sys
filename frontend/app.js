@@ -120,6 +120,167 @@
     else el.textContent = text;
   }
 
+  // ---- Unified Enterprise Modal Dialog (replaces all native prompt/confirm) ----
+  function openFormModal({
+    title,
+    subtitle = "",
+    message = "",
+    fields = [],
+    submitText = "حفظ",
+    cancelText = "إلغاء",
+    submitClass = "btn",
+  }) {
+    return new Promise((resolve) => {
+      const backdrop = $("app-modal-backdrop");
+      const titleEl = $("app-modal-title");
+      const subEl = $("app-modal-subtitle");
+      const msgEl = $("app-modal-message");
+      const errEl = $("app-modal-error");
+      const fieldsEl = $("app-modal-fields");
+      const formEl = $("app-modal-form");
+      const cancelBtn = $("app-modal-cancel");
+      const closeBtn = $("app-modal-close");
+      const submitBtn = $("app-modal-submit");
+
+      titleEl.textContent = title || "";
+      if (subtitle) {
+        subEl.textContent = subtitle;
+        subEl.classList.remove("hidden");
+      } else {
+        subEl.textContent = "";
+        subEl.classList.add("hidden");
+      }
+      if (message) {
+        msgEl.textContent = message;
+        msgEl.classList.remove("hidden");
+      } else {
+        msgEl.textContent = "";
+        msgEl.classList.add("hidden");
+      }
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+
+      submitBtn.textContent = submitText;
+      submitBtn.className = submitClass;
+      cancelBtn.textContent = cancelText;
+
+      fieldsEl.innerHTML = "";
+      const inputs = {};
+      fields.forEach((f, idx) => {
+        const wrap = document.createElement("div");
+        wrap.className = "modal-field";
+        const lbl = document.createElement("label");
+        const fid = `app-modal-input-${idx}`;
+        lbl.htmlFor = fid;
+        lbl.textContent = f.required ? `${f.label} *` : f.label;
+        wrap.appendChild(lbl);
+
+        let inp;
+        if (f.type === "textarea") {
+          inp = document.createElement("textarea");
+          inp.value = f.value ?? "";
+        } else if (f.type === "select") {
+          inp = document.createElement("select");
+          (f.options || []).forEach((opt) => {
+            const o = document.createElement("option");
+            o.value = opt.value;
+            o.textContent = opt.label;
+            if (String(opt.value) === String(f.value ?? "")) o.selected = true;
+            inp.appendChild(o);
+          });
+        } else {
+          inp = document.createElement("input");
+          inp.type = f.type || "text";
+          inp.value = f.value ?? "";
+        }
+        inp.id = fid;
+        if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.required) inp.required = true;
+        wrap.appendChild(inp);
+
+        if (f.hint) {
+          const h = document.createElement("div");
+          h.className = "modal-field-hint";
+          h.textContent = f.hint;
+          wrap.appendChild(h);
+        }
+        fieldsEl.appendChild(wrap);
+        inputs[f.name] = { el: inp, cfg: f };
+      });
+
+      const cleanup = () => {
+        backdrop.classList.add("hidden");
+        formEl.onsubmit = null;
+        cancelBtn.onclick = null;
+        closeBtn.onclick = null;
+        backdrop.onclick = null;
+        document.removeEventListener("keydown", onKeyDown);
+      };
+
+      const finish = (val) => {
+        cleanup();
+        resolve(val);
+      };
+
+      const onKeyDown = (ev) => {
+        if (ev.key === "Escape") finish(null);
+      };
+
+      cancelBtn.onclick = () => finish(null);
+      closeBtn.onclick = () => finish(null);
+      backdrop.onclick = (ev) => {
+        if (ev.target === backdrop) finish(null);
+      };
+      document.addEventListener("keydown", onKeyDown);
+
+      formEl.onsubmit = (ev) => {
+        ev.preventDefault();
+        errEl.classList.add("hidden");
+        const result = {};
+        for (const f of fields) {
+          const raw = inputs[f.name].el.value;
+          const val = typeof raw === "string" ? raw.trim() : raw;
+          if (f.required && !val) {
+            errEl.textContent = `الحقل "${f.label}" مطلوب.`;
+            errEl.classList.remove("hidden");
+            inputs[f.name].el.focus();
+            return;
+          }
+          if (f.minLength && val.length < f.minLength) {
+            errEl.textContent = `الحقل "${f.label}" يجب أن يحتوي على ${f.minLength} حرفاً على الأقل (الحالي: ${val.length}).`;
+            errEl.classList.remove("hidden");
+            inputs[f.name].el.focus();
+            return;
+          }
+          result[f.name] = val;
+        }
+        finish(result);
+      };
+
+      backdrop.classList.remove("hidden");
+      const firstField = fields.length ? inputs[fields[0].name].el : submitBtn;
+      setTimeout(() => firstField.focus(), 20);
+    });
+  }
+
+  async function openConfirmModal({
+    title = "تأكيد الإجراء",
+    message = "",
+    confirmText = "تأكيد",
+    cancelText = "إلغاء",
+    confirmClass = "btn btn-err",
+  }) {
+    const res = await openFormModal({
+      title,
+      message,
+      fields: [],
+      submitText: confirmText,
+      cancelText,
+      submitClass: confirmClass,
+    });
+    return res !== null;
+  }
+
   async function apiFetch(path, options = {}, isFormData = false) {
     const headers = Object.assign({}, options.headers || {});
     if (!isFormData && !headers["Content-Type"]) {
@@ -698,15 +859,21 @@
         editBtn.className = "btn btn-sec btn-sm";
         editBtn.textContent = "تعديل";
         editBtn.onclick = async () => {
-          const newName = window.prompt("اسم المصنع بالعربية:", f.name);
-          if (!newName || !newName.trim()) return;
-          const newEn = window.prompt("الاسم بالإنجليزية:", f.name_en || "");
+          const vals = await openFormModal({
+            title: `تعديل بيانات المصنع #${f.id}`,
+            fields: [
+              { name: "name", label: "اسم المصنع بالعربية", value: f.name, required: true },
+              { name: "name_en", label: "الاسم بالإنجليزية", value: f.name_en || "" },
+            ],
+            submitText: "حفظ التعديلات",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/factories/${f.id}`, {
               method: "PATCH",
-              body: JSON.stringify({ name: newName.trim(), name_en: (newEn || "").trim() }),
+              body: JSON.stringify({ name: vals.name, name_en: vals.name_en }),
             });
-            showMsg(`Updated factory #${f.id}`);
+            showMsg(`تم تحديث بيانات المصنع #${f.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -757,20 +924,26 @@
         editBtn.className = "btn btn-sec btn-sm";
         editBtn.textContent = "تعديل";
         editBtn.onclick = async () => {
-          const newName = window.prompt("اسم الإدارة:", d.name);
-          if (!newName || !newName.trim()) return;
-          const newMgr = window.prompt("مدير الإدارة:", d.manager_name || "");
-          const newMail = window.prompt("البريد الإلكتروني:", d.manager_email || "");
+          const vals = await openFormModal({
+            title: `تعديل بيانات الإدارة #${d.id}`,
+            fields: [
+              { name: "name", label: "اسم الإدارة", value: d.name, required: true },
+              { name: "manager_name", label: "مدير الإدارة", value: d.manager_name || "" },
+              { name: "manager_email", label: "البريد الإلكتروني", type: "email", value: d.manager_email || "" },
+            ],
+            submitText: "حفظ التعديلات",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/departments/${d.id}`, {
               method: "PATCH",
               body: JSON.stringify({
-                name: newName.trim(),
-                manager_name: (newMgr || "").trim(),
-                manager_email: (newMail || "").trim(),
+                name: vals.name,
+                manager_name: vals.manager_name,
+                manager_email: vals.manager_email,
               }),
             });
-            showMsg(`Updated department #${d.id}`);
+            showMsg(`تم تحديث بيانات الإدارة #${d.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -832,15 +1005,21 @@
         editBtn.className = "btn btn-sec btn-sm";
         editBtn.textContent = "تعديل";
         editBtn.onclick = async () => {
-          const newTitle = window.prompt("عنوان الوثيقة:", doc.doc_title);
-          if (!newTitle || !newTitle.trim()) return;
-          const newRev = window.prompt("رقم التعديل (Rev):", doc.rev_no || "0");
+          const vals = await openFormModal({
+            title: `تعديل الوثيقة المرجعية (${doc.doc_code})`,
+            fields: [
+              { name: "doc_title", label: "عنوان الوثيقة", value: doc.doc_title, required: true },
+              { name: "rev_no", label: "رقم التعديل (Rev)", value: doc.rev_no || "0" },
+            ],
+            submitText: "حفظ التعديلات",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/reference-documents/${doc.id}`, {
               method: "PATCH",
-              body: JSON.stringify({ doc_title: newTitle.trim(), rev_no: (newRev || "0").trim() }),
+              body: JSON.stringify({ doc_title: vals.doc_title, rev_no: vals.rev_no || "0" }),
             });
-            showMsg(`Updated document #${doc.id}`);
+            showMsg(`تم تحديث الوثيقة #${doc.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -848,10 +1027,15 @@
         delBtn.className = "btn btn-err btn-sm";
         delBtn.textContent = "حذف";
         delBtn.onclick = async () => {
-          if (!window.confirm(`حذف الوثيقة ${doc.doc_code}؟`)) return;
+          const ok = await openConfirmModal({
+            title: "تأكيد حذف الوثيقة",
+            message: `هل أنت متأكد من حذف الوثيقة المرجعية "${doc.doc_code}"؟`,
+            confirmText: "حذف نهائي",
+          });
+          if (!ok) return;
           try {
             await apiFetch(`/api/v1/reference-documents/${doc.id}`, { method: "DELETE" });
-            showMsg(`Deleted document #${doc.id}`);
+            showMsg(`تم حذف الوثيقة #${doc.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -1006,7 +1190,12 @@
           delBtn.className = "btn btn-err btn-sm";
           delBtn.textContent = "حذف";
           delBtn.onclick = async () => {
-            if (!window.confirm("حذف هذا الصف من الخطة؟")) return;
+            const ok = await openConfirmModal({
+              title: "تأكيد حذف صف الخطة",
+              message: "هل أنت متأكد من حذف هذا الصف من خطة المراجعة؟",
+              confirmText: "حذف الصف",
+            });
+            if (!ok) return;
             try {
               await apiFetch(`/api/v1/audit-plans/${activePlanForItems.id}/items/${it.id}`, { method: "DELETE" });
               showMsg("تم حذف صف الخطة");
@@ -1248,14 +1437,22 @@
         reopenBtn.className = "btn btn-warn btn-sm";
         reopenBtn.textContent = "Reopen";
         reopenBtn.onclick = async () => {
-          const reason = window.prompt("سبب إعادة الفتح (5 أحرف على الأقل):");
-          if (!reason) return;
+          const vals = await openFormModal({
+            title: `إعادة فتح المراجعة #${a.id}`,
+            subtitle: "سيتم أرشفة التوقيعات الحالية تلقائياً في سجل التوقيعات",
+            fields: [
+              { name: "reason", label: "سبب إعادة الفتح", type: "textarea", required: true, minLength: 5, hint: "5 أحرف على الأقل" },
+            ],
+            submitText: "إعادة فتح المراجعة",
+            submitClass: "btn btn-warn",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/audits/${a.id}/reopen`, {
               method: "POST",
-              body: JSON.stringify({ reason }),
+              body: JSON.stringify({ reason: vals.reason }),
             });
-            showMsg(`Reopened audit #${a.id}`);
+            showMsg(`تم إعادة فتح المراجعة #${a.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -1361,22 +1558,25 @@
         editBtn.className = "btn btn-sec btn-sm";
         editBtn.textContent = "تحديث البيانات";
         editBtn.onclick = async () => {
-          const resp = window.prompt("المسؤول عن التنفيذ:", c.responsible_person || "");
-          if (resp === null) return;
-          const rootCause = window.prompt("السبب الجذري (Root Cause):", c.root_cause || "");
-          if (rootCause === null) return;
-          const correctiveAction = window.prompt("الإجراء التصحيحي (Corrective Action):", c.corrective_action || "");
-          if (correctiveAction === null) return;
-          const due = window.prompt("تاريخ الاستحقاق (YYYY-MM-DD):", c.due_date || "");
-          if (due === null) return;
+          const vals = await openFormModal({
+            title: `تحديث بيانات CAPA #${c.id} (${c.action_number})`,
+            fields: [
+              { name: "responsible_person", label: "المسؤول عن التنفيذ", value: c.responsible_person || "" },
+              { name: "root_cause", label: "السبب الجذري (Root Cause)", type: "textarea", value: c.root_cause || "" },
+              { name: "corrective_action", label: "الإجراء التصحيحي (Corrective Action)", type: "textarea", value: c.corrective_action || "" },
+              { name: "due_date", label: "تاريخ الاستحقاق", type: "date", value: (c.due_date || "").slice(0, 10) },
+            ],
+            submitText: "حفظ البيانات",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
               body: JSON.stringify({
-                responsible_person: resp.trim(),
-                root_cause: rootCause.trim(),
-                corrective_action: correctiveAction.trim(),
-                due_date: due.trim(),
+                responsible_person: vals.responsible_person,
+                root_cause: vals.root_cause,
+                corrective_action: vals.corrective_action,
+                due_date: vals.due_date,
               }),
             });
             showMsg(`تم تحديث بيانات CAPA #${c.id}`);
@@ -1403,13 +1603,19 @@
         itemBtn.className = "btn btn-sec btn-sm";
         itemBtn.textContent = "+ مهمة فرعية";
         itemBtn.onclick = async () => {
-          const title = window.prompt("عنوان المهمة التنفيذية:");
-          if (!title || !title.trim()) return;
-          const due = window.prompt("تاريخ استحقاق المهمة (YYYY-MM-DD):", c.due_date || "");
+          const vals = await openFormModal({
+            title: `إضافة مهمة تنفيذية لـ CAPA #${c.id}`,
+            fields: [
+              { name: "title", label: "عنوان المهمة التنفيذية", required: true, placeholder: "مثال: تحديث تعليمات التشغيل وتدريب الفريق" },
+              { name: "due_date", label: "تاريخ استحقاق المهمة", type: "date", value: (c.due_date || "").slice(0, 10) },
+            ],
+            submitText: "إضافة المهمة",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}/items`, {
               method: "POST",
-              body: JSON.stringify({ title: title.trim(), due_date: (due || "").trim() }),
+              body: JSON.stringify({ title: vals.title, due_date: vals.due_date }),
             });
             showMsg(`تمت إضافة مهمة لـ CAPA #${c.id}`);
           } catch (e) { showMsg(e.message, true); }
@@ -1435,12 +1641,27 @@
           compBtn.className = "btn btn-sec btn-sm";
           compBtn.textContent = "إتمام التنفيذ";
           compBtn.onclick = async () => {
-            const voeDue = window.prompt("تاريخ استحقاق التحقق من الفعالية (YYYY-MM-DD):", c.voe_due_date || "");
-            if (!voeDue || !voeDue.trim()) return;
+            const vals = await openFormModal({
+              title: `إتمام تنفيذ CAPA #${c.id}`,
+              subtitle: "تنتقل التذكرة إلى حالة (بانتظار التحقق) وتدخل فترة المراقبة",
+              fields: [
+                {
+                  name: "voe_due_date",
+                  label: "تاريخ استحقاق التحقق من الفعالية (VoE)",
+                  type: "date",
+                  value: (c.voe_due_date || "").slice(0, 10),
+                  required: true,
+                  hint: "يجب اختيار تاريخ مستقبلي (مثلاً بعد 30 أو 60 يوماً)",
+                },
+              ],
+              submitText: "تأكيد إتمام التنفيذ",
+              submitClass: "btn btn-ok",
+            });
+            if (!vals) return;
             try {
               await apiFetch(`/api/v1/capa-actions/${c.id}/complete-execution`, {
                 method: "POST",
-                body: JSON.stringify({ voe_due_date: voeDue.trim() }),
+                body: JSON.stringify({ voe_due_date: vals.voe_due_date }),
               });
               showMsg(`تم إتمام تنفيذ CAPA #${c.id} وبانتظار التحقق`);
               await loadDashboard();
@@ -1453,19 +1674,42 @@
         verifyBtn.className = "btn btn-sec btn-sm";
         verifyBtn.textContent = "تحقق VoE";
         verifyBtn.onclick = async () => {
-          const voe = window.prompt("نتيجة التحقق من الفعالية (EFFECTIVE / NOT_EFFECTIVE):", "EFFECTIVE");
-          if (!voe) return;
-          const voeNotes = window.prompt("ملاحظات وأدلة التحقق (حد أدنى 20 حرفاً):", c.voe_notes || "");
-          if (!voeNotes || voeNotes.trim().length < 20) {
-            showMsg("ملاحظات التحقق مطلوبة (20 حرفاً على الأقل).", true);
-            return;
-          }
+          const vals = await openFormModal({
+            title: `التحقق من فعالية CAPA #${c.id} (VoE)`,
+            subtitle: "يتطلب صلاحية التحقق (capa.verify) ولا يسمح بتحقق المسؤول لنفسه",
+            fields: [
+              {
+                name: "voe_status",
+                label: "نتيجة التحقق من الفعالية",
+                type: "select",
+                value: "EFFECTIVE",
+                required: true,
+                options: [
+                  { value: "EFFECTIVE", label: "فعّال (EFFECTIVE) — جاهز للإغلاق" },
+                  { value: "NOT_EFFECTIVE", label: "غير فعّال (NOT_EFFECTIVE) — إعادة فتح تلقائي" },
+                ],
+              },
+              {
+                name: "voe_notes",
+                label: "ملاحظات وأدلة التحقق",
+                type: "textarea",
+                value: c.voe_notes || "",
+                required: true,
+                minLength: 20,
+                placeholder: "اذكر الدليل الميداني أو السجلات التي تم فحصها...",
+                hint: "حد أدنى 20 حرفاً",
+              },
+            ],
+            submitText: "اعتماد التحقق",
+            submitClass: "btn btn-ok",
+          });
+          if (!vals) return;
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}/verify`, {
               method: "POST",
               body: JSON.stringify({
-                voe_status: voe.trim().toUpperCase(),
-                voe_notes: voeNotes.trim(),
+                voe_status: vals.voe_status,
+                voe_notes: vals.voe_notes,
               }),
             });
             showMsg(`تم تسجيل التحقق من الفعالية لـ CAPA #${c.id}`);
@@ -1566,7 +1810,12 @@
         delBtn.className = "btn btn-err btn-sm";
         delBtn.textContent = "حذف";
         delBtn.onclick = async () => {
-          if (!window.confirm(`حذف الشهادة ${c.cert_title}؟`)) return;
+          const ok = await openConfirmModal({
+            title: "تأكيد حذف الشهادة",
+            message: `هل أنت متأكد من حذف الشهادة "${c.cert_title}"؟`,
+            confirmText: "حذف الشهادة",
+          });
+          if (!ok) return;
           try {
             await apiFetch(`/api/v1/auditors/${activeAuditorForCerts.id}/certificates/${c.id}`, { method: "DELETE" });
             showMsg("تم حذف الشهادة");
@@ -1631,7 +1880,12 @@
           delBtn.className = "btn btn-err btn-sm";
           delBtn.textContent = "حذف";
           delBtn.onclick = async () => {
-            if (!window.confirm(`حذف المراجع ${au.full_name}؟`)) return;
+            const ok = await openConfirmModal({
+              title: "تأكيد حذف المراجع",
+              message: `هل أنت متأكد من حذف المراجع "${au.full_name}"؟`,
+              confirmText: "حذف المراجع",
+            });
+            if (!ok) return;
             try {
               await apiFetch(`/api/v1/auditors/${au.id}`, { method: "DELETE" });
               showMsg("تم حذف المراجع");
@@ -1949,12 +2203,20 @@
 
   $("exec-reopen-audit-btn").addEventListener("click", async () => {
     if (!activeExecAudit) return;
-    const reason = window.prompt("سبب إعادة الفتح (5 أحرف على الأقل):");
-    if (!reason) return;
+    const vals = await openFormModal({
+      title: `إعادة فتح المراجعة #${activeExecAudit.id}`,
+      subtitle: "سيتم أرشفة التوقيعات الحالية تلقائياً في سجل التوقيعات",
+      fields: [
+        { name: "reason", label: "سبب إعادة الفتح", type: "textarea", required: true, minLength: 5, hint: "5 أحرف على الأقل" },
+      ],
+      submitText: "إعادة فتح المراجعة",
+      submitClass: "btn btn-warn",
+    });
+    if (!vals) return;
     try {
       await apiFetch(`/api/v1/audits/${activeExecAudit.id}/reopen`, {
         method: "POST",
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason: vals.reason }),
       });
       showMsg(`تم إعادة فتح المراجعة #${activeExecAudit.id}`);
       await loadDashboard();
