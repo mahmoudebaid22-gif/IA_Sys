@@ -6,7 +6,7 @@
   <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
   <link rel="stylesheet" href="/assets/fonts/fonts_inlined.css" />
   <link rel="stylesheet" href="/assets/vendor/fontawesome.all.min.css" />
-  <link rel="stylesheet" href="/portal/styles.css?v=20261208b" />
+  <link rel="stylesheet" href="/portal/styles.css?v=20261208c" />
 </head>
 <body>
   <!-- Login View -->
@@ -429,7 +429,12 @@
           <select id="capa-audit-id" required></select>
           <input id="capa-num" type="text" placeholder="رقم الإجراء (CAPA-01)" required />
           <input id="capa-desc" type="text" placeholder="وصف حالة عدم المطابقة" required />
-          <input id="capa-responsible" type="text" placeholder="المسؤول عن التنفيذ" />
+          <input id="capa-responsible" type="text" placeholder="المسؤول عن التنفيذ (نص)" />
+          <select id="capa-owner-user-id" title="المسؤول الفعلي لفصل المهام"></select>
+          <select id="capa-initial-status" title="الحالة المبدئية">
+            <option value="OPEN">مفتوح (OPEN)</option>
+            <option value="DRAFT">مسودة (DRAFT)</option>
+          </select>
           <input id="capa-due-date" type="date" />
           <button type="submit" class="btn">+ تسجيل CAPA</button>
         </form>
@@ -440,6 +445,21 @@
             </thead>
             <tbody id="capa-tbody"></tbody>
           </table>
+        </div>
+
+        <div id="capa-items-section" class="plan-items-box hidden">
+          <div class="section-head">
+            <h4 id="capa-items-title">المهام التنفيذية للإجراء التصحيحي</h4>
+            <button type="button" class="btn btn-sec btn-sm" id="capa-items-close-btn">إغلاق المهام</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>عنوان المهمة</th><th>الاستحقاق</th><th>الحالة</th><th>تاريخ الإنجاز</th><th>إجراء</th></tr>
+              </thead>
+              <tbody id="capa-items-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -497,9 +517,13 @@
       <div id="panel-files" class="card hidden">
         <div class="section-head"><h3 id="hdr-files">مرفقات وأدلة المراجعات (PNG / JPG / WEBP / PDF)</h3></div>
         <form id="upload-file-form" class="form-row">
+          <select id="file-entity-type" required>
+            <option value="audit">مراجعة داخلية (Audit)</option>
+            <option value="capa">إجراء تصحيحي (CAPA)</option>
+          </select>
+          <select id="file-entity-id" required></select>
           <select id="file-factory" required></select>
           <select id="file-dept"></select>
-          <input id="file-entity-id" type="text" value="1" placeholder="رقم السجل" required />
           <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" required />
           <button type="submit" class="btn btn-ok">رفع مرفق آمن</button>
         </form>
@@ -631,6 +655,6 @@
   </div>
 
   <script src="/assets/vendor/chart.umd.min.js"></script>
-  <script src="/portal/app.js?v=20261208b"></script>
+  <script src="/portal/app.js?v=20261208c"></script>
 </body>
 </html>

@@ -8,7 +8,9 @@
   let cachedTemplates = [];
   let cachedAudits = [];
   let cachedCapas = [];
+  let cachedUsers = [];
   let activePlanForItems = null;
+  let activeCapaForItems = null;
   let activeExecAudit = null;
   let activeExecSigs = [];
   let activeAuditorForCerts = null;
@@ -1377,6 +1379,7 @@
   async function loadAudits() {
     const rows = await (await apiFetch("/api/v1/audits")).json();
     cachedAudits = rows;
+    populateFileEntitySelect();
     fillSelect($("capa-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     fillSelect($("resp-audit-id"), rows, "id", (a) => `#${a.id} — ${a.audit_number}`);
     const tb = $("audits-tbody");
@@ -1514,9 +1517,127 @@
     CANCELLED: "ملغي",
   };
 
+  function populateCapaOwnerSelect() {
+    const sel = $("capa-owner-user-id");
+    if (!sel) return;
+    sel.innerHTML = "";
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "المسؤول الفعلي (اختياري)";
+    sel.appendChild(blank);
+    cachedUsers.forEach((u) => {
+      if (!u.is_active) return;
+      const o = document.createElement("option");
+      o.value = String(u.id);
+      o.textContent = `${u.display_name} (${u.role_key})`;
+      sel.appendChild(o);
+    });
+  }
+
+  function populateFileEntitySelect() {
+    const typeSel = $("file-entity-type");
+    const entitySel = $("file-entity-id");
+    if (!typeSel || !entitySel) return;
+    const etype = typeSel.value || "audit";
+    entitySel.innerHTML = "";
+    const list = etype === "audit" ? cachedAudits : cachedCapas;
+    if (!list.length) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = etype === "audit" ? "لا توجد مراجعات متاحة" : "لا توجد إجراءات CAPA متاحة";
+      entitySel.appendChild(o);
+      return;
+    }
+    list.forEach((rec) => {
+      const o = document.createElement("option");
+      o.value = String(rec.id);
+      o.dataset.factoryId = String(rec.factory_id);
+      o.dataset.departmentId = rec.department_id != null ? String(rec.department_id) : "";
+      o.textContent = etype === "audit"
+        ? `#${rec.id} — ${rec.audit_number} (${rec.status})`
+        : `#${rec.id} — ${rec.action_number} (${rec.status})`;
+      entitySel.appendChild(o);
+    });
+    syncFileScopeFromEntity();
+  }
+
+  function syncFileScopeFromEntity() {
+    const entitySel = $("file-entity-id");
+    const facSel = $("file-factory");
+    const deptSel = $("file-dept");
+    if (!entitySel || !facSel || !deptSel) return;
+    const opt = entitySel.options[entitySel.selectedIndex];
+    if (!opt || !opt.dataset.factoryId) return;
+    facSel.value = opt.dataset.factoryId;
+    if (opt.dataset.departmentId) deptSel.value = opt.dataset.departmentId;
+  }
+
+  const CAPA_ITEM_STATUS_LABELS = {
+    OPEN: "مفتوحة",
+    IN_PROGRESS: "قيد التنفيذ",
+    DONE: "مكتملة (DONE)",
+  };
+
+  async function openCapaItems(capaObj) {
+    activeCapaForItems = capaObj;
+    $("capa-items-title").textContent = `المهام التنفيذية — CAPA #${capaObj.id} (${capaObj.action_number})`;
+    $("capa-items-section").classList.remove("hidden");
+    await loadCapaItems();
+    $("capa-items-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function loadCapaItems() {
+    if (!activeCapaForItems) return;
+    const rows = await (await apiFetch(`/api/v1/capa-actions/${activeCapaForItems.id}/items`)).json();
+    const tb = $("capa-items-tbody");
+    tb.innerHTML = "";
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      const td = cell("لا توجد مهام تنفيذية مسجلة بعد — اضغط (+ مهمة فرعية) لإضافة مهمة.");
+      td.colSpan = 6;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    const isTerminal = activeCapaForItems.status === "CLOSED" || activeCapaForItems.status === "CANCELLED";
+    rows.forEach((it) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        cell(it.id),
+        cell(it.title),
+        cell(it.due_date || "—"),
+        cell(CAPA_ITEM_STATUS_LABELS[it.status] || it.status),
+        cell(it.completed_at ? String(it.completed_at).slice(0, 16).replace("T", " ") : "—")
+      );
+      const actTd = document.createElement("td");
+      actTd.className = "td-actions";
+      if (!isTerminal && it.status !== "DONE") {
+        const doneBtn = document.createElement("button");
+        doneBtn.className = "btn btn-ok btn-sm";
+        doneBtn.textContent = "تم التنفيذ (DONE)";
+        doneBtn.onclick = async () => {
+          try {
+            await apiFetch(`/api/v1/capa-actions/${activeCapaForItems.id}/items/${it.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: "DONE" }),
+            });
+            showMsg(`تم إنهاء المهمة #${it.id}`);
+            await loadCapaItems();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(doneBtn);
+      } else {
+        actTd.textContent = it.status === "DONE" ? "✓ مكتملة" : "—";
+      }
+      tr.appendChild(actTd);
+      tb.appendChild(tr);
+    });
+  }
+
   async function loadCapas() {
     const rows = await (await apiFetch("/api/v1/capa-actions")).json();
     cachedCapas = rows;
+    populateFileEntitySelect();
     const tb = $("capa-tbody");
     tb.innerHTML = "";
     rows.forEach((c) => {
@@ -1542,31 +1663,55 @@
 
       const actTd = document.createElement("td");
       actTd.className = "td-actions";
+
+      const viewItemsBtn = document.createElement("button");
+      viewItemsBtn.className = "btn btn-sec btn-sm";
+      viewItemsBtn.textContent = "المهام";
+      viewItemsBtn.onclick = () => openCapaItems(c).catch((e) => showMsg(e.message, true));
+      actTd.appendChild(viewItemsBtn);
+
       if (c.status !== "CLOSED" && c.status !== "CANCELLED") {
         const editBtn = document.createElement("button");
         editBtn.className = "btn btn-sec btn-sm";
         editBtn.textContent = "تحديث البيانات";
         editBtn.onclick = async () => {
+          const editFields = [
+            { name: "responsible_person", label: "المسؤول عن التنفيذ (نص)", value: c.responsible_person || "" },
+            { name: "root_cause", label: "السبب الجذري (Root Cause)", type: "textarea", value: c.root_cause || "" },
+            { name: "corrective_action", label: "الإجراء التصحيحي (Corrective Action)", type: "textarea", value: c.corrective_action || "" },
+            { name: "due_date", label: "تاريخ الاستحقاق", type: "date", value: (c.due_date || "").slice(0, 10) },
+          ];
+          if (cachedUsers.length) {
+            editFields.unshift({
+              name: "owner_user_id",
+              label: "المسؤول الفعلي (لفصل المهام)",
+              type: "select",
+              value: c.owner_user_id ? String(c.owner_user_id) : "",
+              options: [
+                { value: "", label: "— غير محدد —" },
+                ...cachedUsers
+                  .filter((u) => u.is_active)
+                  .map((u) => ({ value: String(u.id), label: `${u.display_name} (${u.role_key})` })),
+              ],
+            });
+          }
           const vals = await openFormModal({
             title: `تحديث بيانات CAPA #${c.id} (${c.action_number})`,
-            fields: [
-              { name: "responsible_person", label: "المسؤول عن التنفيذ", value: c.responsible_person || "" },
-              { name: "root_cause", label: "السبب الجذري (Root Cause)", type: "textarea", value: c.root_cause || "" },
-              { name: "corrective_action", label: "الإجراء التصحيحي (Corrective Action)", type: "textarea", value: c.corrective_action || "" },
-              { name: "due_date", label: "تاريخ الاستحقاق", type: "date", value: (c.due_date || "").slice(0, 10) },
-            ],
+            fields: editFields,
             submitText: "حفظ البيانات",
           });
           if (!vals) return;
+          const payload = {
+            responsible_person: vals.responsible_person,
+            root_cause: vals.root_cause,
+            corrective_action: vals.corrective_action,
+            due_date: vals.due_date,
+          };
+          if (vals.owner_user_id) payload.owner_user_id = Number(vals.owner_user_id);
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
-              body: JSON.stringify({
-                responsible_person: vals.responsible_person,
-                root_cause: vals.root_cause,
-                corrective_action: vals.corrective_action,
-                due_date: vals.due_date,
-              }),
+              body: JSON.stringify(payload),
             });
             showMsg(`تم تحديث بيانات CAPA #${c.id}`);
             await loadDashboard();
@@ -1607,6 +1752,7 @@
               body: JSON.stringify({ title: vals.title, due_date: vals.due_date }),
             });
             showMsg(`تمت إضافة مهمة لـ CAPA #${c.id}`);
+            await openCapaItems(c);
           } catch (e) { showMsg(e.message, true); }
         };
         actTd.appendChild(itemBtn);
@@ -1950,6 +2096,8 @@
     tb.innerHTML = "";
     try {
       const rows = await (await apiFetch("/api/v1/users")).json();
+      cachedUsers = rows;
+      populateCapaOwnerSelect();
       rows.forEach((u) => {
         const tr = document.createElement("tr");
         tr.append(cell(u.id), cell(u.username), cell(u.display_name), cell(u.role_key), cell(u.scope_mode), cell(u.is_active ? "Active" : "Disabled"));
@@ -2069,25 +2217,38 @@
 
   $("create-capa-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const ownerVal = $("capa-owner-user-id") ? $("capa-owner-user-id").value : "";
+    const initStatus = $("capa-initial-status") ? $("capa-initial-status").value : "OPEN";
+    const payload = {
+      audit_id: Number($("capa-audit-id").value),
+      action_number: $("capa-num").value.trim(),
+      description: $("capa-desc").value.trim(),
+      responsible_person: $("capa-responsible").value.trim(),
+      due_date: $("capa-due-date").value.trim(),
+      initial_status: initStatus,
+    };
+    if (ownerVal) payload.owner_user_id = Number(ownerVal);
     try {
       await apiFetch("/api/v1/capa-actions", {
         method: "POST",
-        body: JSON.stringify({
-          audit_id: Number($("capa-audit-id").value),
-          action_number: $("capa-num").value.trim(),
-          description: $("capa-desc").value.trim(),
-          responsible_person: $("capa-responsible").value.trim(),
-          due_date: $("capa-due-date").value.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       $("capa-num").value = "";
       $("capa-desc").value = "";
       $("capa-responsible").value = "";
       $("capa-due-date").value = "";
-      showMsg("CAPA recorded successfully");
+      if ($("capa-owner-user-id")) $("capa-owner-user-id").value = "";
+      showMsg("تم تسجيل الإجراء التصحيحي بنجاح");
       await loadDashboard();
     } catch (err) { showMsg(err.message, true); }
   });
+
+  if ($("capa-items-close-btn")) {
+    $("capa-items-close-btn").addEventListener("click", () => {
+      activeCapaForItems = null;
+      $("capa-items-section").classList.add("hidden");
+    });
+  }
 
   $("plan-items-close-btn").addEventListener("click", () => {
     activePlanForItems = null;
@@ -2210,20 +2371,34 @@
     } catch (err) { showMsg(err.message, true); }
   });
 
+  if ($("file-entity-type")) {
+    $("file-entity-type").addEventListener("change", () => populateFileEntitySelect());
+  }
+  if ($("file-entity-id")) {
+    $("file-entity-id").addEventListener("change", () => syncFileScopeFromEntity());
+  }
+
   $("upload-file-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fileInput = $("file-input");
     if (!fileInput.files || !fileInput.files.length) return;
+    syncFileScopeFromEntity();
+    const etype = $("file-entity-type") ? $("file-entity-type").value : "audit";
+    const eid = $("file-entity-id").value.trim();
+    if (!eid) {
+      showMsg("اختر السجل المطلوب إرفاق الملف عليه أولاً.", true);
+      return;
+    }
     const fd = new FormData();
     fd.append("factory_id", $("file-factory").value);
     if ($("file-dept").value) fd.append("department_id", $("file-dept").value);
-    fd.append("entity_type", "capa");
-    fd.append("entity_id", $("file-entity-id").value.trim() || "1");
+    fd.append("entity_type", etype);
+    fd.append("entity_id", eid);
     fd.append("file", fileInput.files[0]);
     try {
       await apiFetch("/api/v1/files/upload", { method: "POST", body: fd }, true);
       fileInput.value = "";
-      showMsg("Evidence file uploaded securely");
+      showMsg("تم رفع المرفق بنجاح");
       await loadDashboard();
     } catch (err) { showMsg(err.message, true); }
   });
