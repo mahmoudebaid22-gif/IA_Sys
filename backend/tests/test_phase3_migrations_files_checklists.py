@@ -15,6 +15,9 @@ VALID_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 VALID_PDF_BYTES = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 
 
+from backend.tests.conftest import complete_required_signatures
+
+
 def _login(client, org_id: int, username: str, password: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
@@ -99,6 +102,7 @@ def test_checklist_templates_and_frozen_responses_after_close(api_ctx):
     # Sign & close audit
     auditee_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     assert client.post(f"/api/v1/audits/{aid}/signatures", headers=auditee_hdrs, json={"form_code": "IMP-IA-F03", "role_key": "auditee"}).status_code == 201
+    complete_required_signatures(client, ids["org1_id"], aid, admin_hdrs, auditee_hdrs)
     assert client.post(f"/api/v1/audits/{aid}/close", headers=admin_hdrs).status_code == 200
 
     # Post-close response modification is rejected

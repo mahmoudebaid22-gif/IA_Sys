@@ -26,6 +26,11 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "REOPENED": {"IN_PROGRESS", "PENDING_SIGNATURES", "CLOSED"},
 }
 
+# Single source of truth for mandatory (form_code -> role_keys) signatures before closing an audit
+REQUIRED_SIGNATURES: dict[str, tuple[str, ...]] = {
+    "IMP-IA-F04": ("auditor", "auditee", "qa_manager"),
+}
+
 
 def validate_transition(current_status: str, target_status: str) -> None:
     allowed = ALLOWED_TRANSITIONS.get(current_status, set())
@@ -120,6 +125,39 @@ def compute_canonical_hash(snapshot: dict[str, Any]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def get_signature_status(db: Session, audit_id: int) -> dict[str, Any]:
+    """Compute required, signed, and missing signature slots from REQUIRED_SIGNATURES."""
+    required = [
+        {"form_code": form_code, "role_key": role_key}
+        for form_code, roles in REQUIRED_SIGNATURES.items()
+        for role_key in roles
+    ]
+    rows = db.execute(
+        select(AuditSignature.form_code, AuditSignature.role_key).where(AuditSignature.audit_id == audit_id)
+    ).all()
+    signed_keys = {(str(fc), str(rk)) for fc, rk in rows}
+    signed = [slot for slot in required if (slot["form_code"], slot["role_key"]) in signed_keys]
+    missing = [slot for slot in required if (slot["form_code"], slot["role_key"]) not in signed_keys]
+    return {
+        "audit_id": audit_id,
+        "required": required,
+        "signed": signed,
+        "missing": missing,
+        "is_complete": len(missing) == 0,
+    }
+
+
+def verify_required_signatures(db: Session, audit: Audit) -> None:
+    """Enforce that every slot in REQUIRED_SIGNATURES has been signed before closing."""
+    sig_status = get_signature_status(db, audit.id)
+    if sig_status["missing"]:
+        missing_str = ", ".join(f"{m['form_code']}:{m['role_key']}" for m in sig_status["missing"])
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing required signatures before closing: {missing_str}.",
+        )
+
+
 def verify_all_signatures_intact(db: Session, audit: Audit) -> list[AuditSignature]:
     sigs = (
         db.execute(select(AuditSignature).where(AuditSignature.audit_id == audit.id).order_by(AuditSignature.id.asc()))
@@ -161,6 +199,7 @@ def transition_close_atomic(db: Session, audit: Audit) -> Audit:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Audit is already closed.")
     validate_transition(audit.status, "CLOSED")
     verify_checklist_ready_for_close(db, audit)
+    verify_required_signatures(db, audit)
     verify_all_signatures_intact(db, audit)
 
     now = datetime.now(timezone.utc)

@@ -22,11 +22,13 @@ from backend.app.schemas.common import (
     AuditReopenRequest,
     AuditSignatureCreate,
     AuditSignatureOut,
+    AuditSignatureStatusOut,
 )
 from backend.app.services.audit_workflow import (
     assert_audit_mutable,
     build_canonical_audit_snapshot,
     compute_canonical_hash,
+    get_signature_status,
     transition_close_atomic,
     transition_reopen_atomic,
     validate_transition,
@@ -188,6 +190,24 @@ def list_audit_signatures(
         .all()
     )
     return list(rows)
+
+
+@router.get("/{audit_id}/signature-status", response_model=AuditSignatureStatusOut)
+def read_audit_signature_status(
+    audit_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
+    audit = db.get(Audit, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
+    assert_in_scope(
+        current_user,
+        target_org_id=audit.organization_id,
+        target_factory_id=audit.factory_id,
+        target_department_id=audit.department_id,
+    )
+    return get_signature_status(db, audit.id)
 
 
 @router.post("/{audit_id}/signatures", response_model=AuditSignatureOut, status_code=status.HTTP_201_CREATED)

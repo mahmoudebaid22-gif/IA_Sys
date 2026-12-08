@@ -1,3 +1,6 @@
+from backend.tests.conftest import complete_required_signatures
+
+
 def _login(client, org_id: int, username: str, password: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
@@ -220,12 +223,8 @@ def test_executive_dashboard_analytics_filters_and_scope(api_ctx):
             "action_number": "CAPA-D-01",
         },
     )
-    client.post(
-        f"/api/v1/audits/{a1['id']}/signatures",
-        headers=auditee1,
-        json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
-    )
-    client.post(f"/api/v1/audits/{a1['id']}/close", headers=admin1)
+    complete_required_signatures(client, ids["org1_id"], a1["id"], admin1, auditee1)
+    assert client.post(f"/api/v1/audits/{a1['id']}/close", headers=admin1).status_code == 200
     client.post(
         "/api/v1/capa-actions",
         headers=admin1,
@@ -258,7 +257,7 @@ def test_executive_dashboard_analytics_filters_and_scope(api_ctx):
     assert body["kpis"]["non_compliant_responses"] == 1
     assert body["kpis"]["compliance_pct"] == 50.0
     assert body["kpis"]["open_capas"] == 1
-    assert body["kpis"]["total_signatures"] == 1
+    assert body["kpis"]["total_signatures"] == 3
     assert len(body["monthly_trend"]) == 12
     assert body["top_nc_clauses"] == [{"clause_ref": "8.5.1", "nc_count": 1}]
     assert len(body["audit_matrix"]) == 2

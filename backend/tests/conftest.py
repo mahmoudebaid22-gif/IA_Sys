@@ -124,3 +124,65 @@ def api_ctx():
     finally:
         client.close()
         engine.dispose()
+
+
+def complete_required_signatures(
+    client: TestClient,
+    org_id: int,
+    audit_id: int,
+    admin_hdrs: dict[str, str],
+    auditee_hdrs: dict[str, str] | None = None,
+) -> None:
+    """Helper for tests: sign all missing required slots on an audit using distinct eligible signers."""
+    status_resp = client.get(f"/api/v1/audits/{audit_id}/signature-status", headers=admin_hdrs)
+    assert status_resp.status_code == 200, status_resp.text
+    missing = status_resp.json()["missing"]
+    if not missing:
+        return
+
+    def _ensure_and_login(username: str, role_key: str, password: str) -> dict[str, str]:
+        client.post(
+            "/api/v1/users",
+            headers=admin_hdrs,
+            json={
+                "username": username,
+                "display_name": f"Helper {role_key}",
+                "email": f"{username}@example.local",
+                "role_key": role_key,
+                "scope_mode": "all",
+                "password": password,
+                "scopes": [],
+            },
+        )
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"organization_id": org_id, "username": username, "password": password},
+        )
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    role_hdrs: dict[str, dict[str, str]] = {}
+    if auditee_hdrs is not None:
+        role_hdrs["auditee"] = auditee_hdrs
+
+    for slot in missing:
+        rk = slot["role_key"]
+        fc = slot["form_code"]
+        if rk not in role_hdrs:
+            if rk == "auditor":
+                role_hdrs[rk] = _ensure_and_login("sig_helper_auditor", "auditor", "HelperAud!1")
+            elif rk == "qa_manager":
+                role_hdrs[rk] = _ensure_and_login("sig_helper_qm", "quality_manager", "HelperQm!1")
+            elif rk == "auditee":
+                r = client.post(
+                    "/api/v1/auth/login",
+                    json={"organization_id": org_id, "username": "auditee1", "password": "AuditeePass1!"},
+                )
+                assert r.status_code == 200, r.text
+                role_hdrs[rk] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        res = client.post(
+            f"/api/v1/audits/{audit_id}/signatures",
+            headers=role_hdrs[rk],
+            json={"form_code": fc, "role_key": rk},
+        )
+        assert res.status_code == 201, res.text

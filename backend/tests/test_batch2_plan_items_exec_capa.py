@@ -1,3 +1,6 @@
+from backend.tests.conftest import complete_required_signatures
+
+
 def _login(client, org_id: int, username: str, password: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
@@ -81,15 +84,7 @@ def test_plan_items_crud_launch_audit_and_auto_complete_on_close(api_ctx):
     assert client.post(f"/api/v1/audit-plans/{plan['id']}/items/{item1['id']}/start-audit", headers=admin1).status_code == 409
 
     # Sign & close audit -> linked plan item auto-completes with actual_date
-    auditee1_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
-    assert (
-        client.post(
-            f"/api/v1/audits/{audit['id']}/signatures",
-            headers=auditee1_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
-        ).status_code
-        == 201
-    )
+    complete_required_signatures(client, ids["org1_id"], audit["id"], admin1)
     assert client.post(f"/api/v1/audits/{audit['id']}/close", headers=admin1).status_code == 200
 
     items_after = client.get(f"/api/v1/audit-plans/{plan['id']}/items", headers=admin1).json()

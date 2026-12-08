@@ -220,6 +220,19 @@ class AuditSignatureOut(BaseModel):
     signed_at: datetime
 
 
+class SignatureSlotRef(BaseModel):
+    form_code: str
+    role_key: str
+
+
+class AuditSignatureStatusOut(BaseModel):
+    audit_id: int
+    required: list[SignatureSlotRef]
+    signed: list[SignatureSlotRef]
+    missing: list[SignatureSlotRef]
+    is_complete: bool
+
+
 class CapaCreate(BaseModel):
     audit_id: int
     action_number: str = Field(min_length=1, max_length=64)

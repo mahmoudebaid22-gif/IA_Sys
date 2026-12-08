@@ -1,3 +1,6 @@
+from backend.tests.conftest import complete_required_signatures
+
+
 def _login(client, org_id: int, username: str, password: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
@@ -137,7 +140,8 @@ def test_audit_optimistic_locking_signature_identity_and_close_lifecycle(api_ctx
     assert sig.json()["signer_user_id"] == ids["auditee1_id"]
     assert len(sig.json()["payload_hash"]) == 64
 
-    # Close succeeds after signature
+    # Close succeeds after all required signatures
+    complete_required_signatures(client, ids["org1_id"], aid, admin1_hdrs, auditee1_hdrs)
     closed = client.post(f"/api/v1/audits/{aid}/close", headers=admin1_hdrs)
     assert closed.status_code == 200 and closed.json()["status"] == "CLOSED"
 

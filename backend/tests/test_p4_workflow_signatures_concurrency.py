@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.models.entities import Audit
+from backend.tests.conftest import complete_required_signatures
 from backend.app.services.audit_workflow import transition_close_atomic
 
 
@@ -99,6 +100,7 @@ def test_workflow_state_machine_and_post_signature_freeze(api_ctx):
     assert client.get(f"/api/v1/audits/{aid}/reopen-logs", headers=admin2_hdrs).status_code == 403
 
     # 6. Close -> Reopen -> inspect reopen logs -> re-sign -> re-close
+    complete_required_signatures(client, ids["org1_id"], aid, admin_hdrs, auditee_hdrs)
     assert client.post(f"/api/v1/audits/{aid}/close", headers=admin_hdrs).status_code == 200
     assert (
         client.post(
@@ -162,14 +164,7 @@ def test_close_rejects_missing_action_number_and_tampered_signed_payload(api_ctx
         headers=admin_hdrs,
         json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P4-TAMPER"},
     ).json()
-    assert (
-        client.post(
-            f"/api/v1/audits/{a2['id']}/signatures",
-            headers=auditee_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
-        ).status_code
-        == 201
-    )
+    complete_required_signatures(client, ids["org1_id"], a2["id"], admin_hdrs, auditee_hdrs)
     db = SessionFactory()
     try:
         row = db.get(Audit, a2["id"])
@@ -194,15 +189,7 @@ def test_concurrent_close_allows_exactly_one_winner(api_ctx):
         json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P4-RACE"},
     ).json()
     aid = audit["id"]
-    auditee_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
-    assert (
-        client.post(
-            f"/api/v1/audits/{aid}/signatures",
-            headers=auditee_hdrs,
-            json={"form_code": "IMP-IA-F04", "role_key": "auditee"},
-        ).status_code
-        == 201
-    )
+    complete_required_signatures(client, ids["org1_id"], aid, admin_hdrs)
 
     if os.environ.get("TEST_DATABASE_URL", "").strip():
         # True multi-connection parallel race against PostgreSQL
