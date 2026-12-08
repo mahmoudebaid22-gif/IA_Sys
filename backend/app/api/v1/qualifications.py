@@ -22,9 +22,13 @@ from backend.app.schemas.common import (
     CertificateAlertOut,
 )
 from backend.app.services.storage import (
+    MAX_UPLOAD_BYTES,
+    StorageAdapter,
     get_storage_adapter,
     sanitize_filename,
 )
+
+UPLOAD_READ_CHUNK_BYTES = 1024 * 1024  # 1 MB
 
 router = APIRouter(tags=["qualifications"])
 
@@ -303,6 +307,7 @@ async def create_auditor_certificate(
     file: UploadFile | None = File(default=None),
     current_user: AuthenticatedUser = Depends(require_permission("qual.manage")),
     db: Session = Depends(get_db),
+    storage: StorageAdapter = Depends(get_storage_adapter),
 ):
     aud = db.get(Auditor, auditor_id)
     if aud is None:
@@ -312,7 +317,20 @@ async def create_auditor_certificate(
 
     stored_file_id: int | None = None
     if file is not None and file.filename:
-        raw = await file.read()
+        chunks: list[bytes] = []
+        total_bytes = 0
+        while True:
+            chunk = await file.read(UPLOAD_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds maximum allowed size ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                )
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         safe_name = sanitize_filename(file.filename or "certificate")
 
         # Pick auditor's factory or org's first factory for StoredFile scoping
@@ -329,7 +347,6 @@ async def create_auditor_certificate(
                 raise HTTPException(status_code=422, detail="Organization has no factory to attach certificate file.")
             fac_id = first_fac.id
 
-        storage = get_storage_adapter()
         try:
             stored = storage.put_bytes(
                 organization_id=aud.organization_id,

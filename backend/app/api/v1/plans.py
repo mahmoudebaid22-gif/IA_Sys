@@ -157,6 +157,11 @@ def create_plan_item(
     if plan is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit plan not found.")
     assert_in_scope(current_user, target_org_id=plan.organization_id, target_factory_id=plan.factory_id)
+    if plan.status == "APPROVED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot add plan items to an APPROVED plan.",
+        )
 
     dept = db.get(Department, payload.department_id)
     if dept is None or int(dept.factory_id) != int(plan.factory_id) or int(dept.organization_id) != int(plan.organization_id):
@@ -216,6 +221,12 @@ def update_plan_item(
         target_factory_id=item.factory_id,
         target_department_id=item.department_id,
     )
+    plan = db.get(AuditPlan, item.plan_id)
+    if plan and plan.status == "APPROVED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot modify plan items of an APPROVED plan.",
+        )
 
     if payload.auditor_name is not None:
         item.auditor_name = payload.auditor_name.strip()
