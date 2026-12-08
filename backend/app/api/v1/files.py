@@ -12,14 +12,19 @@ from backend.app.api.deps import (
     require_permission,
     user_in_scope,
 )
-from backend.app.models.entities import Department, Factory, StoredFile
+from backend.app.models.entities import Audit, CapaAction, StoredFile
 from backend.app.schemas.common import StoredFileOut
+from backend.app.services.audit_workflow import assert_audit_mutable
 from backend.app.services.storage import (
+    MAX_UPLOAD_BYTES,
     StorageAdapter,
     get_max_files_per_entity,
     get_storage_adapter,
     sanitize_filename,
 )
+
+ALLOWED_UPLOAD_ENTITY_TYPES: frozenset[str] = frozenset({"audit", "capa"})
+UPLOAD_READ_CHUNK_BYTES = 1024 * 1024  # 1 MB
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -61,23 +66,51 @@ async def upload_file(
     db: Session = Depends(get_db),
     storage: StorageAdapter = Depends(get_storage_adapter),
 ):
-    fac = db.get(Factory, factory_id)
-    if fac is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Factory not found.")
-    if department_id is not None:
-        dept = db.get(Department, department_id)
-        if dept is None or int(dept.factory_id) != int(fac.id):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found for factory.")
+    clean_entity_type = entity_type.strip().lower()
+    if clean_entity_type not in ALLOWED_UPLOAD_ENTITY_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unsupported entity_type '{clean_entity_type}'. "
+                f"Allowed: {', '.join(sorted(ALLOWED_UPLOAD_ENTITY_TYPES))}."
+            ),
+        )
+
+    raw_entity_id = entity_id.strip()
+    if not raw_entity_id.isdigit() or int(raw_entity_id) <= 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{clean_entity_type} not found.")
+    entity_pk = int(raw_entity_id)
+
+    if clean_entity_type == "audit":
+        target = db.get(Audit, entity_pk)
+    else:
+        target = db.get(CapaAction, entity_pk)
+
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{clean_entity_type} not found.")
+
     assert_in_scope(
         current_user,
-        target_org_id=fac.organization_id,
-        target_factory_id=fac.id,
-        target_department_id=department_id,
+        target_org_id=target.organization_id,
+        target_factory_id=target.factory_id,
+        target_department_id=target.department_id,
         require_department_for_factory_dept=True,
     )
 
-    clean_entity_type = entity_type.strip()[:64]
-    clean_entity_id = entity_id.strip()[:64]
+    declared_dept_mismatch = (
+        (department_id is None and target.department_id is not None)
+        or (department_id is not None and (target.department_id is None or int(department_id) != int(target.department_id)))
+    )
+    if int(factory_id) != int(target.factory_id) or declared_dept_mismatch:
+        raise HTTPException(
+            status_code=422,
+            detail="Declared factory_id/department_id does not match target entity.",
+        )
+
+    if clean_entity_type == "audit":
+        assert_audit_mutable(db, target)
+
+    clean_entity_id = str(target.id)
     existing_count = db.execute(
         select(func.count(StoredFile.id)).where(
             StoredFile.organization_id == current_user.organization_id,
@@ -93,7 +126,20 @@ async def upload_file(
         )
 
     safe_name = sanitize_filename(file.filename or "upload")
-    raw_bytes = await file.read()
+    chunks: list[bytes] = []
+    total_bytes = 0
+    while True:
+        chunk = await file.read(UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum allowed size ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+            )
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
     try:
         stored = storage.put_bytes(
             organization_id=current_user.organization_id,
@@ -105,8 +151,8 @@ async def upload_file(
 
     rec = StoredFile(
         organization_id=current_user.organization_id,
-        factory_id=fac.id,
-        department_id=department_id,
+        factory_id=target.factory_id,
+        department_id=target.department_id,
         entity_type=clean_entity_type,
         entity_id=clean_entity_id,
         object_key=stored.object_key,

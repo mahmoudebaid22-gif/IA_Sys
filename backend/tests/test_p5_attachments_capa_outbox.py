@@ -23,11 +23,18 @@ def test_file_sanitization_count_limit_nosniff_and_checksum_integrity(api_ctx, m
 
     monkeypatch.setenv("MAX_FILES_PER_ENTITY", "2")
 
+    audit = client.post(
+        "/api/v1/audits",
+        headers=admin_hdrs,
+        json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P5-FILES"},
+    ).json()
+    aid = str(audit["id"])
+
     # 1. Path traversal / quote injection filename is sanitized
     up1 = client.post(
         "/api/v1/files/upload",
         headers=admin_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "901"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": aid},
         files={"file": ('../../evil"\r\n_evidence.png', VALID_PNG, "image/png")},
     )
     assert up1.status_code == 201, up1.text
@@ -44,7 +51,7 @@ def test_file_sanitization_count_limit_nosniff_and_checksum_integrity(api_ctx, m
     up2 = client.post(
         "/api/v1/files/upload",
         headers=admin_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "901"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": aid},
         files={"file": ("evidence2.png", VALID_PNG, "image/png")},
     )
     assert up2.status_code == 201
@@ -52,7 +59,7 @@ def test_file_sanitization_count_limit_nosniff_and_checksum_integrity(api_ctx, m
     up3 = client.post(
         "/api/v1/files/upload",
         headers=admin_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "901"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": aid},
         files={"file": ("evidence3.png", VALID_PNG, "image/png")},
     )
     assert up3.status_code == 400

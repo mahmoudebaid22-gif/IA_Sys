@@ -135,30 +135,47 @@ def test_exact_pair_scope_prevents_cross_product_and_incomplete_factory_dept_lea
         target_department_id=None,
     )
 
-    # End-to-end API proof: factory_dept user cannot upload/download factory-wide files (department_id=None)
+    # End-to-end API proof: factory_dept user cannot list/download factory-wide files (department_id=None)
+    # or upload to out-of-scope resources
     client = api_ctx["client"]
     ids = api_ctx["ids"]
     admin1_hdrs = _login(client, ids["org1_id"], "admin1", "AdminPass1!")
     auditee1_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
 
-    # Admin uploads a factory-wide file (department_id omitted)
+    # Admin uploads a factory-wide file (department_id=None) via auditor certificate endpoint
     png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-    up_admin = client.post(
-        "/api/v1/files/upload",
+    aud_resp = client.post(
+        "/api/v1/auditors",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "entity_type": "factory_policy", "entity_id": "1"},
+        json={"factory_id": ids["f1_id"], "full_name": "Synthetic Scope Auditor"},
+    )
+    assert aud_resp.status_code == 201, aud_resp.text
+    aud_id = aud_resp.json()["id"]
+    cert_resp = client.post(
+        f"/api/v1/auditors/{aud_id}/certificates",
+        headers=admin1_hdrs,
+        data={"cert_title": "ISO 19011", "issuer": "Synthetic Body"},
         files={"file": ("policy.png", png_bytes, "image/png")},
     )
-    assert up_admin.status_code == 201
-    factory_file_id = up_admin.json()["id"]
+    assert cert_resp.status_code == 201, cert_resp.text
+    factory_file_id = cert_resp.json()["stored_file_id"]
+    assert factory_file_id is not None
 
-    # Department-scoped auditee1 cannot list, download, or upload factory-wide files
+    # Department-scoped auditee1 cannot list or download factory-wide files (department_id=None)
     assert all(f["id"] != factory_file_id for f in client.get("/api/v1/files", headers=auditee1_hdrs).json())
     assert client.get(f"/api/v1/files/{factory_file_id}/download", headers=auditee1_hdrs).status_code == 403
+
+    # Department-scoped auditee1 cannot upload to an audit in another factory/dept
+    f2_audit = client.post(
+        "/api/v1/audits",
+        headers=admin1_hdrs,
+        json={"factory_id": ids["f2_id"], "department_id": ids["d2_id"], "audit_number": "IA-SCOPE-F2"},
+    )
+    assert f2_audit.status_code == 201, f2_audit.text
     up_auditee = client.post(
         "/api/v1/files/upload",
         headers=auditee1_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "entity_type": "factory_policy", "entity_id": "2"},
+        data={"factory_id": str(ids["f2_id"]), "department_id": str(ids["d2_id"]), "entity_type": "audit", "entity_id": str(f2_audit.json()["id"])},
         files={"file": ("policy2.png", png_bytes, "image/png")},
     )
     assert up_auditee.status_code == 403

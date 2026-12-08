@@ -124,11 +124,22 @@ def test_file_upload_magic_bytes_and_scoped_download(api_ctx, tmp_path):
     auditee1_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     admin2_hdrs = _login(client, ids["org2_id"], "admin2", "AdminPass2!")
 
+    a1 = client.post(
+        "/api/v1/audits",
+        headers=admin1_hdrs,
+        json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P3-F1"},
+    ).json()
+    a2 = client.post(
+        "/api/v1/audits",
+        headers=admin1_hdrs,
+        json={"factory_id": ids["f2_id"], "department_id": ids["d2_id"], "audit_number": "IA-P3-F2"},
+    ).json()
+
     # Spoofed .png with invalid magic bytes must be rejected
     bad = client.post(
         "/api/v1/files/upload",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "1"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": str(a1["id"])},
         files={"file": ("malware.png", b"MZ-NOT-A-PNG", "image/png")},
     )
     assert bad.status_code == 400
@@ -137,7 +148,7 @@ def test_file_upload_magic_bytes_and_scoped_download(api_ctx, tmp_path):
     up = client.post(
         "/api/v1/files/upload",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "1"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": str(a1["id"])},
         files={"file": ("evidence.png", VALID_PNG_BYTES, "image/png")},
     )
     assert up.status_code == 201
@@ -156,7 +167,7 @@ def test_file_upload_magic_bytes_and_scoped_download(api_ctx, tmp_path):
     up_f2 = client.post(
         "/api/v1/files/upload",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f2_id"]), "department_id": str(ids["d2_id"]), "entity_type": "capa", "entity_id": "2"},
+        data={"factory_id": str(ids["f2_id"]), "department_id": str(ids["d2_id"]), "entity_type": "audit", "entity_id": str(a2["id"])},
         files={"file": ("cert.pdf", VALID_PDF_BYTES, "application/pdf")},
     )
     assert up_f2.status_code == 201

@@ -59,16 +59,27 @@ def test_file_listing_enforces_scope_isolation(api_ctx, tmp_path):
     auditee1_hdrs = _login(client, ids["org1_id"], "auditee1", "AuditeePass1!")
     admin2_hdrs = _login(client, ids["org2_id"], "admin2", "AdminPass2!")
 
+    a1 = client.post(
+        "/api/v1/audits",
+        headers=admin1_hdrs,
+        json={"factory_id": ids["f1_id"], "department_id": ids["d1_id"], "audit_number": "IA-P7-F1"},
+    ).json()
+    a2 = client.post(
+        "/api/v1/audits",
+        headers=admin1_hdrs,
+        json={"factory_id": ids["f2_id"], "department_id": ids["d2_id"], "audit_number": "IA-P7-F2"},
+    ).json()
+
     f1_up = client.post(
         "/api/v1/files/upload",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "capa", "entity_id": "10"},
+        data={"factory_id": str(ids["f1_id"]), "department_id": str(ids["d1_id"]), "entity_type": "audit", "entity_id": str(a1["id"])},
         files={"file": ("f1.png", VALID_PNG, "image/png")},
     )
     f2_up = client.post(
         "/api/v1/files/upload",
         headers=admin1_hdrs,
-        data={"factory_id": str(ids["f2_id"]), "department_id": str(ids["d2_id"]), "entity_type": "capa", "entity_id": "20"},
+        data={"factory_id": str(ids["f2_id"]), "department_id": str(ids["d2_id"]), "entity_type": "audit", "entity_id": str(a2["id"])},
         files={"file": ("f2.png", VALID_PNG, "image/png")},
     )
     assert f1_up.status_code == 201 and f2_up.status_code == 201
