@@ -251,7 +251,7 @@ def test_alembic_0006_upgrade_and_downgrade_drops_only_history_table(monkeypatch
     cfg = Config(str(repo_root / "backend" / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "backend" / "app" / "db" / "migrations"))
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0006_audit_signature_history")
     eng = create_engine(db_url, future=True)
     tables_at_head = set(inspect(eng).get_table_names())
     assert "audit_signature_history" in tables_at_head
@@ -278,8 +278,8 @@ def test_alembic_0006_upgrade_and_downgrade_drops_only_history_table(monkeypatch
     assert tables_at_head - tables_at_0005 == {"audit_signature_history"}
     eng2.dispose()
 
-    # Clean upgrade back to head
-    command.upgrade(cfg, "head")
+    # Clean upgrade back to 0006
+    command.upgrade(cfg, "0006_audit_signature_history")
     eng3 = create_engine(db_url, future=True)
     assert "audit_signature_history" in set(inspect(eng3).get_table_names())
     eng3.dispose()

@@ -284,7 +284,11 @@ class CapaOut(BaseModel):
     root_cause: str
     corrective_action: str
     responsible_person: str = ""
+    owner_user_id: int | None = None
     due_date: str = ""
+    voe_due_date: str = ""
+    implemented_at: datetime | None = None
+    reopen_count: int = 0
     voe_status: str = "PENDING"
     voe_notes: str = ""
     voe_verified_by_user_id: int | None = None

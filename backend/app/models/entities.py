@@ -192,7 +192,11 @@ class CapaAction(Base):
     root_cause: Mapped[str] = mapped_column(Text, default="", nullable=False)
     corrective_action: Mapped[str] = mapped_column(Text, default="", nullable=False)
     responsible_person: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     due_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    voe_due_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    implemented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopen_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     voe_status: Mapped[str] = mapped_column(String(32), default="PENDING", nullable=False)
     voe_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     voe_verified_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -200,6 +204,26 @@ class CapaAction(Base):
     status: Mapped[str] = mapped_column(String(32), default="OPEN", nullable=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    action_items: Mapped[list["CapaActionItem"]] = relationship(
+        back_populates="capa", cascade="all, delete-orphan", order_by="CapaActionItem.id.asc()"
+    )
+
+
+class CapaActionItem(Base):
+    __tablename__ = "capa_action_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    capa_id: Mapped[int] = mapped_column(ForeignKey("capa_actions.id"), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    assignee_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    due_date: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="OPEN", nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    capa: Mapped["CapaAction"] = relationship(back_populates="action_items")
 
 
 class AuditEvent(Base):
