@@ -237,7 +237,7 @@ def test_unified_execution_bulk_checklist_three_signatures_and_capa_voe(api_ctx)
     verified_capa = client.post(
         f"/api/v1/capa-actions/{capa_id}/verify",
         headers=admin1,
-        json={"voe_status": "EFFECTIVE", "voe_notes": "تم التحقق ميدانياً"},
+        json={"voe_status": "EFFECTIVE", "voe_notes": "تم التحقق ميدانياً من فعالية الإجراء"},
     )
     assert verified_capa.status_code == 200, verified_capa.text
     closed_capa = client.patch(

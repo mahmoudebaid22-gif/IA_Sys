@@ -253,22 +253,59 @@ class CapaCreate(BaseModel):
     action_number: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1, max_length=2000)
     responsible_person: str = Field(default="", max_length=200)
+    owner_user_id: int | None = None
     due_date: str = Field(default="", max_length=20)
+    initial_status: str = Field(default="OPEN", pattern=r"^(DRAFT|OPEN)$")
 
 
 class CapaUpdate(BaseModel):
     root_cause: str | None = None
     corrective_action: str | None = None
     responsible_person: str | None = Field(default=None, max_length=200)
+    owner_user_id: int | None = None
     due_date: str | None = Field(default=None, max_length=20)
-    voe_status: str | None = Field(default=None, pattern=r"^(PENDING|EFFECTIVE|NOT_EFFECTIVE)$")
+    voe_status: str | None = Field(default=None, pattern=r"^(NOT_APPLICABLE|PENDING|EFFECTIVE|NOT_EFFECTIVE)$")
     voe_notes: str | None = Field(default=None, max_length=2000)
-    status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|CLOSED|CANCELLED)$")
+    status: str | None = Field(
+        default=None,
+        pattern=r"^(DRAFT|OPEN|IN_PROGRESS|PENDING_VERIFICATION|REOPENED|CLOSED|CANCELLED)$",
+    )
 
 
 class CapaVerify(BaseModel):
     voe_status: str = Field(pattern=r"^(EFFECTIVE|NOT_EFFECTIVE)$")
     voe_notes: str = Field(min_length=1, max_length=2000)
+
+
+class CapaCompleteExecution(BaseModel):
+    voe_due_date: str = Field(min_length=10, max_length=20)
+
+
+class CapaActionItemCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    assignee_user_id: int | None = None
+    due_date: str = Field(default="", max_length=20)
+
+
+class CapaActionItemUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    assignee_user_id: int | None = None
+    due_date: str | None = Field(default=None, max_length=20)
+    status: str | None = Field(default=None, pattern=r"^(OPEN|IN_PROGRESS|DONE)$")
+
+
+class CapaActionItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    capa_id: int
+    title: str
+    assignee_user_id: int | None = None
+    due_date: str = ""
+    status: str
+    completed_at: datetime | None = None
+    created_at: datetime
 
 
 class CapaOut(BaseModel):

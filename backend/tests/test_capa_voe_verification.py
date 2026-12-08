@@ -158,12 +158,12 @@ def test_not_effective_verification_blocks_closing(api_ctx):
     assert vbody["voe_verified_at"] is not None
 
     close_r = client.patch(f"/api/v1/capa-actions/{cid}", headers=admin_hdrs, json={"status": "CLOSED"})
-    assert close_r.status_code == 422, close_r.text
+    assert close_r.status_code in (409, 422), close_r.text
 
     db = sf()
     try:
         rec = db.get(CapaAction, cid)
-        assert rec.status == "OPEN"
+        assert rec.status == "REOPENED"
         assert rec.voe_status == "NOT_EFFECTIVE"
         assert rec.closed_at is None
     finally:
@@ -202,7 +202,7 @@ def test_explicit_effective_verification_allows_close_and_audits_all_transitions
     reverify = client.post(
         f"/api/v1/capa-actions/{cid}/verify",
         headers=admin_hdrs,
-        json={"voe_status": "NOT_EFFECTIVE", "voe_notes": "Late edit"},
+        json={"voe_status": "NOT_EFFECTIVE", "voe_notes": "Late edit attempt after CAPA closure"},
     )
     assert reverify.status_code == 409, reverify.text
 
