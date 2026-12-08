@@ -26,6 +26,7 @@ from backend.app.services.capa_service import (
     complete_capa_execution,
     create_capa_item,
     create_capa_record,
+    escalate_overdue_capa_voe,
     submit_capa,
     update_capa_item,
     update_capa_record,
@@ -95,6 +96,32 @@ def create_capa(
     db.commit()
     db.refresh(capa)
     return capa
+
+
+@router.post("/escalate-overdue-voe")
+def escalate_overdue_voe_endpoint(
+    current_user: AuthenticatedUser = Depends(require_permission("capa.close")),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(select(CapaAction).where(CapaAction.organization_id == current_user.organization_id)).scalars().all()
+    scoped_ids = {
+        c.id
+        for c in rows
+        if user_in_scope(
+            current_user,
+            target_org_id=c.organization_id,
+            target_factory_id=c.factory_id,
+            target_department_id=c.department_id,
+        )
+    }
+    result = escalate_overdue_capa_voe(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        allowed_capa_ids=scoped_ids,
+    )
+    db.commit()
+    return result
 
 
 @router.patch("/{capa_id}", response_model=CapaOut)

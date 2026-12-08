@@ -492,3 +492,116 @@ def update_capa_record(
         )
 
     return capa
+
+
+def escalate_overdue_capa_voe(
+    db: Session,
+    *,
+    organization_id: int,
+    actor_user_id: int | None = None,
+    allowed_capa_ids: set[int] | None = None,
+    as_of_date: date | None = None,
+) -> dict:
+    """
+    Scan PENDING_VERIFICATION CAPAs whose voe_due_date has passed and enqueue idempotent
+    escalation alerts to quality_manager(s) without modifying CAPA status or voe_status.
+    """
+    today = as_of_date or datetime.now(timezone.utc).date()
+    today_iso = today.isoformat()
+
+    candidates = (
+        db.execute(
+            select(CapaAction).where(
+                CapaAction.organization_id == organization_id,
+                CapaAction.status == "PENDING_VERIFICATION",
+                CapaAction.voe_status == "PENDING",
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    qm_emails = [
+        str(u.email).strip().lower()
+        for u in db.execute(
+            select(User).where(
+                User.organization_id == organization_id,
+                User.role_key == "quality_manager",
+                User.is_active.is_(True),
+            )
+        )
+        .scalars()
+        .all()
+        if str(u.email or "").strip()
+    ]
+    if not qm_emails:
+        qm_emails = [
+            str(u.email).strip().lower()
+            for u in db.execute(
+                select(User).where(
+                    User.organization_id == organization_id,
+                    User.role_key == "admin",
+                    User.is_active.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+            if str(u.email or "").strip()
+        ]
+    if not qm_emails:
+        qm_emails = ["qms-alerts@example.local"]
+
+    escalated: list[dict] = []
+    for capa in candidates:
+        if allowed_capa_ids is not None and capa.id not in allowed_capa_ids:
+            continue
+        due_str = str(capa.voe_due_date or "").strip()[:10]
+        if not due_str:
+            continue
+        try:
+            due_dt = date.fromisoformat(due_str)
+        except ValueError:
+            continue
+        if due_dt >= today:
+            continue
+
+        days_overdue = (today - due_dt).days
+        for email in qm_emails:
+            enqueue_notification(
+                db,
+                organization_id=organization_id,
+                event_type="CAPA_VOE_OVERDUE",
+                recipient_email=email,
+                subject=f"Overdue CAPA VoE: {capa.action_number} ({days_overdue}d overdue)",
+                body_html=(
+                    f"<p>CAPA <strong>{capa.action_number}</strong> has been awaiting Verification of "
+                    f"Effectiveness since due date {due_str} ({days_overdue} days overdue). "
+                    f"Status remains PENDING_VERIFICATION until explicitly verified.</p>"
+                ),
+                idempotency_key=f"capa_voe_overdue:{capa.id}:{today_iso}:{email}",
+            )
+
+        record_audit_event(
+            db,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            action="ESCALATE_CAPA_VOE_OVERDUE",
+            entity_type="capa",
+            entity_id=capa.id,
+            details={"voe_due_date": due_str, "days_overdue": days_overdue, "notified_emails": qm_emails},
+        )
+        escalated.append(
+            {
+                "capa_id": capa.id,
+                "action_number": capa.action_number,
+                "voe_due_date": due_str,
+                "days_overdue": days_overdue,
+                "notified_emails": qm_emails,
+            }
+        )
+
+    return {
+        "checked_date": today_iso,
+        "overdue_count": len(escalated),
+        "escalated": escalated,
+    }
