@@ -10,6 +10,7 @@
   let cachedCapas = [];
   let activePlanForItems = null;
   let activeExecAudit = null;
+  let activeExecSigs = [];
   let activeAuditorForCerts = null;
   let lastDashboardData = null;
   let dashCharts = {};
@@ -138,9 +139,36 @@
         const j = await resp.json();
         detail = j.detail || detail;
       } catch (_) {}
-      throw new Error(detail);
+      const err = new Error(detail);
+      err.status = resp.status;
+      throw err;
     }
     return resp;
+  }
+
+  const ROLE_TO_SIGN_SLOT = {
+    auditor: "auditor",
+    auditee: "auditee",
+    quality_manager: "qa_manager",
+  };
+
+  function eligibleSignSlotForRole(roleKey) {
+    const key = String(roleKey || "").toLowerCase().trim();
+    return Object.prototype.hasOwnProperty.call(ROLE_TO_SIGN_SLOT, key)
+      ? ROLE_TO_SIGN_SLOT[key]
+      : null;
+  }
+
+  function formatSignError(err) {
+    const status = err && err.status;
+    const detail = err && err.message ? String(err.message) : "";
+    if (status === 403) {
+      return `غير مصرح لك بالتوقيع على هذه الخانة أو خارج نطاق الصلاحية (403)${detail ? ": " + detail : ""}`;
+    }
+    if (status === 409) {
+      return `لا يمكن التوقيع: الخانة موقّعة مسبقاً أو المراجعة مغلقة؛ استخدم إعادة الفتح للاستبدال (409)${detail ? ": " + detail : ""}`;
+    }
+    return detail || "تعذّر إتمام التوقيع";
   }
 
   function applyLang() {
@@ -992,48 +1020,8 @@
     }
 
     // 2. 3-Role Signature Panel (auditor, auditee, qa_manager)
-    const sigGrid = $("exec-signatures-grid");
-    sigGrid.innerHTML = "";
-    const selectedForm = $("exec-sig-form-code").value;
-    const roleDefs = [
-      { key: "auditor", title: "1. المراجع الداخلي (Auditor)" },
-      { key: "auditee", title: "2. الجهة المراجع عليها (Auditee)" },
-      { key: "qa_manager", title: "3. مدير توكيد الجودة (QA Manager)" },
-    ];
-    roleDefs.forEach((rd) => {
-      const matchSig = sigs.find((s) => s.role_key === rd.key && s.form_code === selectedForm) || sigs.find((s) => s.role_key === rd.key);
-      const slot = document.createElement("div");
-      slot.className = "sig-slot" + (matchSig ? " signed" : "");
-      const titleEl = document.createElement("div");
-      titleEl.className = "sig-slot-title";
-      titleEl.textContent = rd.title;
-      const metaEl = document.createElement("div");
-      metaEl.className = "sig-slot-meta";
-      metaEl.textContent = matchSig
-        ? `موقّع (${matchSig.form_code}) — User #${matchSig.signer_user_id} | SHA: ${matchSig.payload_hash.slice(0, 12)}...`
-        : "بانتظار التوقيع الرقمي";
-      slot.append(titleEl, metaEl);
-
-      if (!isClosed) {
-        const signBtn = document.createElement("button");
-        signBtn.type = "button";
-        signBtn.className = matchSig ? "btn btn-sec btn-sm" : "btn btn-sm";
-        signBtn.textContent = matchSig ? "تحديث التوقيع" : `توقيع (${rd.key})`;
-        signBtn.onclick = async () => {
-          try {
-            await apiFetch(`/api/v1/audits/${audit.id}/signatures`, {
-              method: "POST",
-              body: JSON.stringify({ form_code: $("exec-sig-form-code").value, role_key: rd.key }),
-            });
-            showMsg(`تم التوقيع بنجاح (${rd.key})`);
-            await loadDashboard();
-            await openAuditWorkspace(audit.id);
-          } catch (e) { showMsg(e.message, true); }
-        };
-        slot.appendChild(signBtn);
-      }
-      sigGrid.appendChild(slot);
-    });
+    activeExecSigs = sigs;
+    renderExecSignatures(audit, sigs, isClosed);
 
     // 3. Linked CAPAs for this audit
     const auditCapas = cachedCapas.filter((c) => c.audit_id === audit.id);
@@ -1063,6 +1051,58 @@
     $("audit-execution-workspace").classList.remove("hidden");
   }
 
+  function renderExecSignatures(audit, sigs, isClosed) {
+    const sigGrid = $("exec-signatures-grid");
+    sigGrid.innerHTML = "";
+    const selectedForm = $("exec-sig-form-code").value;
+    const eligibleSlot = eligibleSignSlotForRole(currentUser && currentUser.role_key);
+    const userAlreadySignedForm = Boolean(
+      currentUser &&
+      sigs.some((s) => s.form_code === selectedForm && Number(s.signer_user_id) === Number(currentUser.id))
+    );
+    const roleDefs = [
+      { key: "auditor", title: "1. المراجع الداخلي (Auditor)" },
+      { key: "auditee", title: "2. الجهة المراجع عليها (Auditee)" },
+      { key: "qa_manager", title: "3. مدير توكيد الجودة (QA Manager)" },
+    ];
+    roleDefs.forEach((rd) => {
+      const matchSig = sigs.find((s) => s.role_key === rd.key && s.form_code === selectedForm);
+      const slot = document.createElement("div");
+      slot.className = "sig-slot" + (matchSig ? " signed" : "");
+      const titleEl = document.createElement("div");
+      titleEl.className = "sig-slot-title";
+      titleEl.textContent = rd.title;
+      const metaEl = document.createElement("div");
+      metaEl.className = "sig-slot-meta";
+      metaEl.textContent = matchSig
+        ? `موقّع (${matchSig.form_code}) — User #${matchSig.signer_user_id} | SHA: ${matchSig.payload_hash.slice(0, 12)}...`
+        : "بانتظار التوقيع الرقمي";
+      slot.append(titleEl, metaEl);
+
+      if (!isClosed && eligibleSlot === rd.key && !matchSig && !userAlreadySignedForm) {
+        const signBtn = document.createElement("button");
+        signBtn.type = "button";
+        signBtn.className = "btn btn-sm";
+        signBtn.textContent = `توقيع (${rd.key})`;
+        signBtn.onclick = async () => {
+          const allowedSlot = eligibleSignSlotForRole(currentUser && currentUser.role_key);
+          if (allowedSlot !== rd.key) return;
+          try {
+            await apiFetch(`/api/v1/audits/${audit.id}/signatures`, {
+              method: "POST",
+              body: JSON.stringify({ form_code: $("exec-sig-form-code").value, role_key: allowedSlot }),
+            });
+            showMsg(`تم التوقيع بنجاح (${allowedSlot})`);
+            await loadDashboard();
+            await openAuditWorkspace(audit.id);
+          } catch (e) { showMsg(formatSignError(e), true); }
+        };
+        slot.appendChild(signBtn);
+      }
+      sigGrid.appendChild(slot);
+    });
+  }
+
   async function loadAudits() {
     const rows = await (await apiFetch("/api/v1/audits")).json();
     cachedAudits = rows;
@@ -1085,20 +1125,25 @@
       actTd.appendChild(execBtn);
 
       if (a.status !== "CLOSED") {
-        const signBtn = document.createElement("button");
-        signBtn.className = "btn btn-sec btn-sm";
-        signBtn.textContent = "Sign";
-        signBtn.onclick = async () => {
-          try {
-            await apiFetch(`/api/v1/audits/${a.id}/signatures`, {
-              method: "POST",
-              body: JSON.stringify({ form_code: "IMP-IA-F04", role_key: currentUser.role_key === "auditee" ? "auditee" : "auditor" }),
-            });
-            showMsg(`Signed audit #${a.id}`);
-            await loadDashboard();
-          } catch (e) { showMsg(e.message, true); }
-        };
-        actTd.appendChild(signBtn);
+        const eligibleSlot = eligibleSignSlotForRole(currentUser && currentUser.role_key);
+        if (eligibleSlot) {
+          const signBtn = document.createElement("button");
+          signBtn.className = "btn btn-sec btn-sm";
+          signBtn.textContent = `Sign (${eligibleSlot})`;
+          signBtn.onclick = async () => {
+            const allowedSlot = eligibleSignSlotForRole(currentUser && currentUser.role_key);
+            if (!allowedSlot) return;
+            try {
+              await apiFetch(`/api/v1/audits/${a.id}/signatures`, {
+                method: "POST",
+                body: JSON.stringify({ form_code: "IMP-IA-F04", role_key: allowedSlot }),
+              });
+              showMsg(`تم التوقيع بنجاح (${allowedSlot}) — Audit #${a.id}`);
+              await loadDashboard();
+            } catch (e) { showMsg(formatSignError(e), true); }
+          };
+          actTd.appendChild(signBtn);
+        }
 
         const closeBtn = document.createElement("button");
         closeBtn.className = "btn btn-ok btn-sm";
@@ -1655,11 +1700,14 @@
 
   $("exec-close-ws-btn").addEventListener("click", () => {
     activeExecAudit = null;
+    activeExecSigs = [];
     $("audit-execution-workspace").classList.add("hidden");
   });
 
   $("exec-sig-form-code").addEventListener("change", () => {
-    if (activeExecAudit) openAuditWorkspace(activeExecAudit.id).catch((e) => showMsg(e.message, true));
+    if (activeExecAudit) {
+      renderExecSignatures(activeExecAudit, activeExecSigs, activeExecAudit.status === "CLOSED");
+    }
   });
 
   ["F02", "F03", "F04"].forEach((code) => {
