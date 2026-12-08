@@ -852,8 +852,7 @@
       tr.appendChild(stTd);
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
+      actTd.className = "td-actions";
       if (canManage) {
         const editBtn = document.createElement("button");
         editBtn.className = "btn btn-sec btn-sm";
@@ -917,8 +916,7 @@
       tr.appendChild(stTd);
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
+      actTd.className = "td-actions";
       if (canManage) {
         const editBtn = document.createElement("button");
         editBtn.className = "btn btn-sec btn-sm";
@@ -998,8 +996,7 @@
       tr.appendChild(stTd);
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
+      actTd.className = "td-actions";
       if (canManage) {
         const editBtn = document.createElement("button");
         editBtn.className = "btn btn-sec btn-sm";
@@ -1154,9 +1151,7 @@
       tr.appendChild(stTd);
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
-      actTd.style.flexWrap = "wrap";
+      actTd.className = "td-actions";
 
       if (it.linked_audit_id) {
         const openBtn = document.createElement("button");
@@ -1390,9 +1385,7 @@
       const tr = document.createElement("tr");
       tr.append(cell(a.id), cell(a.audit_number), cell(a.factory_id), cell(a.department_id), cell(a.status), cell(`v${a.version}`));
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
-      actTd.style.flexWrap = "wrap";
+      actTd.className = "td-actions";
 
       const execBtn = document.createElement("button");
       execBtn.className = "btn btn-sm";
@@ -1480,9 +1473,7 @@
       const tr = document.createElement("tr");
       tr.append(cell(p.id), cell(p.factory_id), cell(p.year), cell(p.quarter), cell(p.status));
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
-      actTd.style.flexWrap = "wrap";
+      actTd.className = "td-actions";
 
       const itemsBtn = document.createElement("button");
       itemsBtn.className = "btn btn-sec btn-sm";
@@ -1550,9 +1541,7 @@
       tr.append(cell(statusText));
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
-      actTd.style.flexWrap = "wrap";
+      actTd.className = "td-actions";
       if (c.status !== "CLOSED" && c.status !== "CANCELLED") {
         const editBtn = document.createElement("button");
         editBtn.className = "btn btn-sec btn-sm";
@@ -1785,8 +1774,7 @@
       tr.appendChild(stTd);
 
       const actTd = document.createElement("td");
-      actTd.style.display = "flex";
-      actTd.style.gap = "6px";
+      actTd.className = "td-actions";
       if (c.stored_file_id) {
         const dlBtn = document.createElement("button");
         dlBtn.className = "btn btn-sec btn-sm";
@@ -1859,9 +1847,7 @@
           cell(au.certificates_count)
         );
         const actTd = document.createElement("td");
-        actTd.style.display = "flex";
-        actTd.style.gap = "6px";
-        actTd.style.flexWrap = "wrap";
+        actTd.className = "td-actions";
 
         const certBtn = document.createElement("button");
         certBtn.className = "btn btn-sec btn-sm";

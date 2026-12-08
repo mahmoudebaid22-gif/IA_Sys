@@ -573,3 +573,10 @@ html.dark .synth-title { color: #93c5fd; }
   background: var(--row-alt);
   border-top: 1px solid var(--border);
 }
+td.td-actions {
+  vertical-align: middle;
+}
+td.td-actions .btn {
+  margin-inline-end: 6px;
+  margin-block: 2px;
+}
