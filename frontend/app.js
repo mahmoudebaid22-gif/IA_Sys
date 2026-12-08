@@ -1316,6 +1316,16 @@
     });
   }
 
+  const CAPA_STATUS_LABELS = {
+    DRAFT: "مسودة",
+    OPEN: "مفتوح",
+    IN_PROGRESS: "قيد التنفيذ",
+    PENDING_VERIFICATION: "تم التنفيذ - بانتظار التحقق",
+    REOPENED: "معاد فتحه",
+    CLOSED: "مغلق - فعّال",
+    CANCELLED: "ملغي",
+  };
+
   async function loadCapas() {
     const rows = await (await apiFetch("/api/v1/capa-actions")).json();
     cachedCapas = rows;
@@ -1323,13 +1333,14 @@
     tb.innerHTML = "";
     rows.forEach((c) => {
       const tr = document.createElement("tr");
+      const dueText = c.voe_due_date ? `${c.due_date || "—"} (VoE: ${c.voe_due_date})` : (c.due_date || "—");
       tr.append(
         cell(c.id),
         cell(c.action_number),
         cell(c.audit_id),
         cell(c.description),
         cell(c.responsible_person || "—"),
-        cell(c.due_date || "—")
+        cell(dueText)
       );
       const voeTd = document.createElement("td");
       const vBadge = document.createElement("span");
@@ -1337,61 +1348,143 @@
       vBadge.textContent = c.voe_status || "PENDING";
       voeTd.appendChild(vBadge);
       tr.appendChild(voeTd);
-      tr.append(cell(c.status));
+      const statusLabel = CAPA_STATUS_LABELS[c.status] || c.status;
+      const statusText = c.reopen_count > 0 ? `${statusLabel} (إعادة فتح: ${c.reopen_count})` : statusLabel;
+      tr.append(cell(statusText));
 
       const actTd = document.createElement("td");
       actTd.style.display = "flex";
       actTd.style.gap = "6px";
       actTd.style.flexWrap = "wrap";
       if (c.status !== "CLOSED" && c.status !== "CANCELLED") {
-        const voeBtn = document.createElement("button");
-        voeBtn.className = "btn btn-sec btn-sm";
-        voeBtn.textContent = "تحديث / VoE";
-        voeBtn.onclick = async () => {
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-sec btn-sm";
+        editBtn.textContent = "تحديث البيانات";
+        editBtn.onclick = async () => {
           const resp = window.prompt("المسؤول عن التنفيذ:", c.responsible_person || "");
           if (resp === null) return;
+          const rootCause = window.prompt("السبب الجذري (Root Cause):", c.root_cause || "");
+          if (rootCause === null) return;
+          const correctiveAction = window.prompt("الإجراء التصحيحي (Corrective Action):", c.corrective_action || "");
+          if (correctiveAction === null) return;
           const due = window.prompt("تاريخ الاستحقاق (YYYY-MM-DD):", c.due_date || "");
           if (due === null) return;
-          const voe = window.prompt("حالة التحقق من الفعالية (PENDING / EFFECTIVE / NOT_EFFECTIVE):", c.voe_status || "PENDING");
-          if (voe === null) return;
-          const voeNotes = window.prompt("ملاحظات التحقق من الفعالية (VoE Notes):", c.voe_notes || "");
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
               body: JSON.stringify({
                 responsible_person: resp.trim(),
+                root_cause: rootCause.trim(),
+                corrective_action: correctiveAction.trim(),
                 due_date: due.trim(),
-                voe_status: voe.trim().toUpperCase() || "PENDING",
-                voe_notes: (voeNotes || "").trim(),
               }),
             });
-            showMsg(`Updated CAPA #${c.id}`);
+            showMsg(`تم تحديث بيانات CAPA #${c.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
-        actTd.appendChild(voeBtn);
+        actTd.appendChild(editBtn);
+
+        if (c.status === "DRAFT") {
+          const subBtn = document.createElement("button");
+          subBtn.className = "btn btn-sec btn-sm";
+          subBtn.textContent = "تقديم";
+          subBtn.onclick = async () => {
+            try {
+              await apiFetch(`/api/v1/capa-actions/${c.id}/submit`, { method: "POST" });
+              showMsg(`تم تقديم CAPA #${c.id}`);
+              await loadDashboard();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(subBtn);
+        }
+
+        const itemBtn = document.createElement("button");
+        itemBtn.className = "btn btn-sec btn-sm";
+        itemBtn.textContent = "+ مهمة فرعية";
+        itemBtn.onclick = async () => {
+          const title = window.prompt("عنوان المهمة التنفيذية:");
+          if (!title || !title.trim()) return;
+          const due = window.prompt("تاريخ استحقاق المهمة (YYYY-MM-DD):", c.due_date || "");
+          try {
+            await apiFetch(`/api/v1/capa-actions/${c.id}/items`, {
+              method: "POST",
+              body: JSON.stringify({ title: title.trim(), due_date: (due || "").trim() }),
+            });
+            showMsg(`تمت إضافة مهمة لـ CAPA #${c.id}`);
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(itemBtn);
+
+        if (c.status === "OPEN" || c.status === "REOPENED") {
+          const approveBtn = document.createElement("button");
+          approveBtn.className = "btn btn-sec btn-sm";
+          approveBtn.textContent = "اعتماد الخطة";
+          approveBtn.onclick = async () => {
+            try {
+              await apiFetch(`/api/v1/capa-actions/${c.id}/approve-plan`, { method: "POST" });
+              showMsg(`تم اعتماد خطة CAPA #${c.id}`);
+              await loadDashboard();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(approveBtn);
+        }
+
+        if (c.status === "IN_PROGRESS") {
+          const compBtn = document.createElement("button");
+          compBtn.className = "btn btn-sec btn-sm";
+          compBtn.textContent = "إتمام التنفيذ";
+          compBtn.onclick = async () => {
+            const voeDue = window.prompt("تاريخ استحقاق التحقق من الفعالية (YYYY-MM-DD):", c.voe_due_date || "");
+            if (!voeDue || !voeDue.trim()) return;
+            try {
+              await apiFetch(`/api/v1/capa-actions/${c.id}/complete-execution`, {
+                method: "POST",
+                body: JSON.stringify({ voe_due_date: voeDue.trim() }),
+              });
+              showMsg(`تم إتمام تنفيذ CAPA #${c.id} وبانتظار التحقق`);
+              await loadDashboard();
+            } catch (e) { showMsg(e.message, true); }
+          };
+          actTd.appendChild(compBtn);
+        }
+
+        const verifyBtn = document.createElement("button");
+        verifyBtn.className = "btn btn-sec btn-sm";
+        verifyBtn.textContent = "تحقق VoE";
+        verifyBtn.onclick = async () => {
+          const voe = window.prompt("نتيجة التحقق من الفعالية (EFFECTIVE / NOT_EFFECTIVE):", "EFFECTIVE");
+          if (!voe) return;
+          const voeNotes = window.prompt("ملاحظات وأدلة التحقق (حد أدنى 20 حرفاً):", c.voe_notes || "");
+          if (!voeNotes || voeNotes.trim().length < 20) {
+            showMsg("ملاحظات التحقق مطلوبة (20 حرفاً على الأقل).", true);
+            return;
+          }
+          try {
+            await apiFetch(`/api/v1/capa-actions/${c.id}/verify`, {
+              method: "POST",
+              body: JSON.stringify({
+                voe_status: voe.trim().toUpperCase(),
+                voe_notes: voeNotes.trim(),
+              }),
+            });
+            showMsg(`تم تسجيل التحقق من الفعالية لـ CAPA #${c.id}`);
+            await loadDashboard();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        actTd.appendChild(verifyBtn);
 
         const closeBtn = document.createElement("button");
         closeBtn.className = "btn btn-ok btn-sm";
-        closeBtn.textContent = "Close CAPA";
+        closeBtn.textContent = "إغلاق CAPA";
+        closeBtn.disabled = c.voe_status !== "EFFECTIVE";
+        if (closeBtn.disabled) {
+          closeBtn.title = "يجب التحقق من الفعالية (EFFECTIVE) أولاً قبل الإغلاق";
+        }
         closeBtn.onclick = async () => {
-          const rootCause = window.prompt("السبب الجذري (Root Cause):", c.root_cause || "");
-          if (!rootCause || !rootCause.trim()) return;
-          const correctiveAction = window.prompt("الإجراء التصحيحي (Corrective Action):", c.corrective_action || "");
-          if (!correctiveAction || !correctiveAction.trim()) return;
-          const voeNotes = window.prompt("ملاحظات التحقق من الفعالية (VoE):", c.voe_notes || "تم التحقق من الفعالية ميدانياً");
           try {
-            await apiFetch(`/api/v1/capa-actions/${c.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({
-                root_cause: rootCause.trim(),
-                corrective_action: correctiveAction.trim(),
-                voe_status: "EFFECTIVE",
-                voe_notes: (voeNotes || "").trim(),
-                status: "CLOSED",
-              }),
-            });
-            showMsg(`Closed CAPA #${c.id}`);
+            await apiFetch(`/api/v1/capa-actions/${c.id}/close`, { method: "POST" });
+            showMsg(`تم إغلاق CAPA #${c.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };
@@ -1399,14 +1492,14 @@
 
         const cancelBtn = document.createElement("button");
         cancelBtn.className = "btn btn-warn btn-sm";
-        cancelBtn.textContent = "Cancel";
+        cancelBtn.textContent = "إلغاء";
         cancelBtn.onclick = async () => {
           try {
             await apiFetch(`/api/v1/capa-actions/${c.id}`, {
               method: "PATCH",
               body: JSON.stringify({ status: "CANCELLED" }),
             });
-            showMsg(`Cancelled CAPA #${c.id}`);
+            showMsg(`تم إلغاء CAPA #${c.id}`);
             await loadDashboard();
           } catch (e) { showMsg(e.message, true); }
         };

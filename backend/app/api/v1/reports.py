@@ -41,6 +41,7 @@ class ExecutiveKpisOut(BaseModel):
     open_audits: int
     total_capas: int
     open_capas: int
+    pending_verification_capas: int = 0
     closed_capas: int
     cancelled_capas: int = 0
     audit_completion_pct: float
@@ -95,6 +96,7 @@ class DashboardKpisOut(BaseModel):
     compliance_pct: float
     total_capas: int
     open_capas: int
+    pending_verification_capas: int = 0
     closed_capas: int
     cancelled_capas: int
     capa_closure_pct: float
@@ -214,6 +216,7 @@ def get_executive_kpis(
     closed_audits = sum(1 for a in audits if a.status == "CLOSED")
     closed_capas = sum(1 for c in capas if c.status == "CLOSED")
     cancelled_capas = sum(1 for c in capas if c.status == "CANCELLED")
+    pending_verification_capas = sum(1 for c in capas if c.status == "PENDING_VERIFICATION")
     active_capas = len(capas) - cancelled_capas
     open_capas = active_capas - closed_capas
     completion_pct = round((closed_audits / total_audits) * 100.0, 1) if total_audits > 0 else 0.0
@@ -227,6 +230,7 @@ def get_executive_kpis(
         open_audits=total_audits - closed_audits,
         total_capas=len(capas),
         open_capas=open_capas,
+        pending_verification_capas=pending_verification_capas,
         closed_capas=closed_capas,
         cancelled_capas=cancelled_capas,
         audit_completion_pct=completion_pct,
@@ -465,6 +469,7 @@ def get_executive_dashboard(
 
     closed_capas = sum(1 for c in capas if c.status == "CLOSED")
     cancelled_capas = sum(1 for c in capas if c.status == "CANCELLED")
+    pending_verification_capas = sum(1 for c in capas if c.status == "PENDING_VERIFICATION")
     active_capas = len(capas) - cancelled_capas
     open_capas = active_capas - closed_capas
     capa_closure_pct = round((closed_capas / active_capas) * 100.0, 1) if active_capas > 0 else 0.0
@@ -487,6 +492,7 @@ def get_executive_dashboard(
         compliance_pct=compliance_pct,
         total_capas=len(capas),
         open_capas=open_capas,
+        pending_verification_capas=pending_verification_capas,
         closed_capas=closed_capas,
         cancelled_capas=cancelled_capas,
         capa_closure_pct=capa_closure_pct,
