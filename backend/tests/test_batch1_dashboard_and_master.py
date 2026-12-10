@@ -244,13 +244,23 @@ def test_executive_dashboard_analytics_filters_and_scope(api_ctx):
         },
     )
 
-    # Full Org1 Dashboard
-    dash = client.get("/api/v1/reports/dashboard", headers=admin1)
+    # Default Org1 Dashboard excludes DRAFT audits (1 closed / 1 active = 100.0%, draft_audits=1)
+    dash_default = client.get("/api/v1/reports/dashboard", headers=admin1)
+    assert dash_default.status_code == 200, dash_default.text
+    default_body = dash_default.json()
+    assert default_body["kpis"]["total_audits"] == 1
+    assert default_body["kpis"]["draft_audits"] == 1
+    assert default_body["kpis"]["audit_closure_pct"] == 100.0
+    assert len(default_body["audit_matrix"]) == 1
+
+    # Full Org1 Dashboard with include_drafts=true includes both audits
+    dash = client.get("/api/v1/reports/dashboard?include_drafts=true", headers=admin1)
     assert dash.status_code == 200, dash.text
     body = dash.json()
     assert body["kpis"]["total_plans"] == 2
     assert body["kpis"]["approved_plans"] == 1
     assert body["kpis"]["total_audits"] == 2
+    assert body["kpis"]["draft_audits"] == 1
     assert body["kpis"]["closed_audits"] == 1
     assert body["kpis"]["audit_closure_pct"] == 50.0
     assert body["kpis"]["compliant_responses"] == 1

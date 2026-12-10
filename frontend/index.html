@@ -6,7 +6,7 @@
   <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
   <link rel="stylesheet" href="/assets/fonts/fonts_inlined.css" />
   <link rel="stylesheet" href="/assets/vendor/fontawesome.all.min.css" />
-  <link rel="stylesheet" href="/portal/styles.css?v=20261210c" />
+  <link rel="stylesheet" href="/portal/styles.css?v=20261210d" />
 </head>
 <body>
   <!-- Login View -->
@@ -120,7 +120,10 @@
         <div class="kpi-grid" id="kpi-grid"></div>
 
         <div class="section-head">
-          <h3 id="hdr-dashboard"><i class="fa-solid fa-filter"></i> تصفية البيانات المباشرة (Live Filtering)</h3>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h3 id="hdr-dashboard"><i class="fa-solid fa-filter"></i> تصفية البيانات المباشرة (Live Filtering)</h3>
+            <span id="dash-draft-badge" class="badge badge-neutral hidden"></span>
+          </div>
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-sec btn-sm" id="dash-reset-filters"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط الفلاتر</button>
             <button type="button" class="btn btn-sm" id="dash-print-btn"><i class="fa-solid fa-print"></i> طباعة اللوحة</button>
@@ -159,6 +162,12 @@
               <option value="CLOSED">CLOSED</option>
             </select>
           </div>
+          <div class="filter-toggle-wrap">
+            <label for="dash-filter-include-drafts" class="filter-check-label">
+              <input type="checkbox" id="dash-filter-include-drafts" />
+              <span id="lbl-dash-drafts">تضمين المسودات (Include Drafts)</span>
+            </label>
+          </div>
         </div>
 
         <div class="kpi-grid" id="dash-kpi-grid"></div>
@@ -193,32 +202,34 @@
 
         <div class="synthesis-grid" id="dash-synthesis-grid"></div>
 
-        <div class="section-head">
-          <h4 id="hdr-dash-matrix">مصفوفة متابعة المراجعات والإغلاق</h4>
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input type="text" id="dash-matrix-search" placeholder="بحث برقم المراجعة أو الإدارة..." />
-            <button type="button" class="btn btn-sec btn-sm" id="dash-export-csv">تصدير CSV</button>
-            <button type="button" class="btn btn-sec btn-sm" id="dash-export-json">تصدير JSON</button>
+        <section class="matrix-section">
+          <div class="section-head">
+            <h4 id="hdr-dash-matrix">مصفوفة متابعة المراجعات والإغلاق</h4>
+            <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input type="text" id="dash-matrix-search" placeholder="بحث برقم المراجعة أو الإدارة..." />
+              <button type="button" class="btn btn-sec btn-sm" id="dash-export-csv">تصدير CSV</button>
+              <button type="button" class="btn btn-sec btn-sm" id="dash-export-json">تصدير JSON</button>
+            </div>
           </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>رقم المراجعة</th>
-                <th>المصنع</th>
-                <th>الإدارة</th>
-                <th>الفترة</th>
-                <th>التوقيعات</th>
-                <th>عدم مطابقة</th>
-                <th>CAPA مفتوحة</th>
-                <th>الحالة</th>
-              </tr>
-            </thead>
-            <tbody id="dash-matrix-tbody"></tbody>
-          </table>
-        </div>
+          <div class="table-wrap">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th class="td-nowrap">#</th>
+                  <th class="td-nowrap">رقم المراجعة</th>
+                  <th>المصنع</th>
+                  <th>الإدارة</th>
+                  <th class="td-nowrap">الفترة</th>
+                  <th class="td-nowrap">التوقيعات</th>
+                  <th class="td-nowrap">عدم مطابقة</th>
+                  <th class="td-nowrap">CAPA مفتوحة</th>
+                  <th class="td-nowrap">الحالة</th>
+                </tr>
+              </thead>
+              <tbody id="dash-matrix-tbody"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
 
       <!-- Master Data Panel (Factories, Departments, Reference Documents) -->
@@ -933,6 +944,6 @@
   </div>
 
   <script src="/assets/vendor/chart.umd.min.js"></script>
-  <script src="/portal/app.js?v=20261210c"></script>
+  <script src="/portal/app.js?v=20261210d"></script>
 </body>
 </html>

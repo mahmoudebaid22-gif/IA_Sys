@@ -37,6 +37,7 @@ class ExecutiveKpisOut(BaseModel):
     total_plans: int
     approved_plans: int
     total_audits: int
+    draft_audits: int = 0
     closed_audits: int
     open_audits: int
     total_capas: int
@@ -44,8 +45,8 @@ class ExecutiveKpisOut(BaseModel):
     pending_verification_capas: int = 0
     closed_capas: int
     cancelled_capas: int = 0
-    audit_completion_pct: float
-    capa_closure_pct: float = 0.0
+    audit_completion_pct: float | None
+    capa_closure_pct: float | None = None
 
 
 class FactorySummaryOut(BaseModel):
@@ -86,23 +87,28 @@ class DashboardKpisOut(BaseModel):
     total_plans: int
     approved_plans: int
     total_audits: int
+    draft_audits: int = 0
     closed_audits: int
     open_audits: int
-    audit_closure_pct: float
+    audit_closure_pct: float | None
     total_responses: int
     compliant_responses: int
     non_compliant_responses: int
     not_applicable_responses: int
-    compliance_pct: float
+    compliance_pct: float | None
     total_capas: int
     open_capas: int
     pending_verification_capas: int = 0
     closed_capas: int
     cancelled_capas: int
-    capa_closure_pct: float
+    capa_closure_pct: float | None
+    nc_linked_capas: int = 0
+    manual_capas: int = 0
+    open_nc_linked_capas: int = 0
+    open_manual_capas: int = 0
     total_signatures: int
     expected_signatures: int
-    signature_completion_pct: float
+    signature_completion_pct: float | None
 
 
 class DashboardMonthlyPointOut(BaseModel):
@@ -122,7 +128,7 @@ class DashboardDepartmentRowOut(BaseModel):
     closed_audits: int
     compliant_count: int
     non_compliant_count: int
-    compliance_pct: float
+    compliance_pct: float | None
     open_capas: int
 
 
@@ -134,7 +140,7 @@ class DashboardTopClauseOut(BaseModel):
 class DashboardAuditorContributionOut(BaseModel):
     auditor_name: str
     audits_count: int
-    share_pct: float
+    share_pct: float | None
 
 
 class DashboardAuditRowOut(BaseModel):
@@ -168,6 +174,22 @@ class ExecutiveDashboardOut(BaseModel):
     audit_matrix: list[DashboardAuditRowOut]
 
 
+def safe_pct(numerator: int | float, denominator: int | float, *, cap_100: bool = False) -> float | None:
+    """Return rounded percentage, or None when denominator <= 0 (prevents misleading 0.0% on 0/0)."""
+    if denominator <= 0:
+        return None
+    val = (numerator / denominator) * 100.0
+    if cap_100:
+        val = min(100.0, val)
+    return round(val, 1)
+
+
+def _fmt_print_pct(value: float | None) -> str:
+    if value is None:
+        return '<span class="muted-na">—</span>'
+    return f'<bdi dir="ltr" class="bidi-ltr"><strong>{value}%</strong></bdi>'
+
+
 def _csv_safe(value: object) -> str:
     """Prevent Excel CSV formula injection while preserving Arabic/Unicode text."""
     text = str(value if value is not None else "")
@@ -178,6 +200,7 @@ def _csv_safe(value: object) -> str:
 
 @router.get("/kpis", response_model=ExecutiveKpisOut)
 def get_executive_kpis(
+    include_drafts: bool = Query(default=False),
     current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
 ):
@@ -191,7 +214,7 @@ def get_executive_kpis(
             target_factory_id=p.factory_id,
         )
     ]
-    audits = [
+    audits_scoped = [
         a
         for a in db.execute(select(Audit).where(Audit.organization_id == current_user.organization_id)).scalars().all()
         if user_in_scope(
@@ -201,6 +224,8 @@ def get_executive_kpis(
             target_department_id=a.department_id,
         )
     ]
+    draft_audits = sum(1 for a in audits_scoped if a.status == "DRAFT")
+    audits = audits_scoped if include_drafts else [a for a in audits_scoped if a.status != "DRAFT"]
     capas = [
         c
         for c in db.execute(select(CapaAction).where(CapaAction.organization_id == current_user.organization_id)).scalars().all()
@@ -219,13 +244,14 @@ def get_executive_kpis(
     pending_verification_capas = sum(1 for c in capas if c.status == "PENDING_VERIFICATION")
     active_capas = len(capas) - cancelled_capas
     open_capas = active_capas - closed_capas
-    completion_pct = round((closed_audits / total_audits) * 100.0, 1) if total_audits > 0 else 0.0
-    capa_closure_pct = round((closed_capas / active_capas) * 100.0, 1) if active_capas > 0 else 0.0
+    completion_pct = safe_pct(closed_audits, total_audits)
+    capa_closure_pct = safe_pct(closed_capas, active_capas)
 
     return ExecutiveKpisOut(
         total_plans=len(plans),
         approved_plans=sum(1 for p in plans if p.status == "APPROVED"),
         total_audits=total_audits,
+        draft_audits=draft_audits,
         closed_audits=closed_audits,
         open_audits=total_audits - closed_audits,
         total_capas=len(capas),
@@ -240,11 +266,12 @@ def get_executive_kpis(
 
 @router.get("/management-review", response_model=ManagementReviewOut)
 def get_management_review(
+    include_drafts: bool = Query(default=False),
     current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
 ):
     """ISO 9001 Clause 9.3 Management Review Pack — strictly scoped per organization/factory/department."""
-    kpis = get_executive_kpis(current_user=current_user, db=db)
+    kpis = get_executive_kpis(include_drafts=include_drafts, current_user=current_user, db=db)
     factories = [
         f
         for f in db.execute(
@@ -263,6 +290,7 @@ def get_management_review(
             target_factory_id=a.factory_id,
             target_department_id=a.department_id,
         )
+        and (include_drafts or a.status != "DRAFT")
     ]
     capas = [
         c
@@ -300,6 +328,7 @@ def get_executive_dashboard(
     year: int | None = Query(default=None, ge=2000, le=2100),
     quarter: str | None = Query(default=None, pattern=r"^Q[1-4]$"),
     audit_status: str | None = Query(default=None),
+    include_drafts: bool = Query(default=False),
     current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
 ):
@@ -383,6 +412,8 @@ def get_executive_dashboard(
         and (quarter is None or p.quarter == quarter)
     ]
 
+    effective_include_drafts = include_drafts or (bool(audit_status) and audit_status.upper() == "DRAFT")
+    draft_audits_count = 0
     filtered_audits: list[tuple[Audit, int, str, int]] = []
     for a in audits_all:
         a_year, a_quarter, a_month = _audit_period(a)
@@ -394,6 +425,10 @@ def get_executive_dashboard(
             continue
         if quarter is not None and a_quarter != quarter:
             continue
+        if a.status == "DRAFT":
+            draft_audits_count += 1
+            if not effective_include_drafts:
+                continue
         if audit_status and a.status.upper() != audit_status.upper():
             continue
         filtered_audits.append((a, a_year, a_quarter, a_month))
@@ -455,33 +490,50 @@ def get_executive_dashboard(
             for it in db.execute(select(ChecklistItem).where(ChecklistItem.id.in_(item_ids))).scalars().all():
                 items_map[it.id] = it
 
-    # KPIs computation
+    # KPIs computation (zero denominator -> None, never misleading 0.0%)
     total_audits = len(filtered_audits)
     closed_audits = sum(1 for a, _, _, _ in filtered_audits if a.status == "CLOSED")
     open_audits = total_audits - closed_audits
-    audit_closure_pct = round((closed_audits / total_audits) * 100.0, 1) if total_audits > 0 else 0.0
+    audit_closure_pct = safe_pct(closed_audits, total_audits)
 
     compliant_cnt = sum(1 for r in responses if r.result == "COMPLIANT")
     nc_cnt = sum(1 for r in responses if r.result == "NON_COMPLIANT")
     na_cnt = sum(1 for r in responses if r.result == "NOT_APPLICABLE")
     evaluated_cnt = compliant_cnt + nc_cnt
-    compliance_pct = round((compliant_cnt / evaluated_cnt) * 100.0, 1) if evaluated_cnt > 0 else 0.0
+    compliance_pct = safe_pct(compliant_cnt, evaluated_cnt)
 
     closed_capas = sum(1 for c in capas if c.status == "CLOSED")
     cancelled_capas = sum(1 for c in capas if c.status == "CANCELLED")
     pending_verification_capas = sum(1 for c in capas if c.status == "PENDING_VERIFICATION")
-    active_capas = len(capas) - cancelled_capas
-    open_capas = active_capas - closed_capas
-    capa_closure_pct = round((closed_capas / active_capas) * 100.0, 1) if active_capas > 0 else 0.0
+    active_capa_rows = [c for c in capas if c.status != "CANCELLED"]
+    active_capas = len(active_capa_rows)
+    open_capa_rows = [c for c in active_capa_rows if c.status != "CLOSED"]
+    open_capas = len(open_capa_rows)
+    capa_closure_pct = safe_pct(closed_capas, active_capas)
+
+    nc_action_keys = {
+        (r.audit_id, (r.action_number or "").strip().upper())
+        for r in responses
+        if r.result == "NON_COMPLIANT" and (r.action_number or "").strip()
+    }
+    nc_linked_capas = sum(
+        1 for c in active_capa_rows if (c.audit_id, (c.action_number or "").strip().upper()) in nc_action_keys
+    )
+    manual_capas = active_capas - nc_linked_capas
+    open_nc_linked_capas = sum(
+        1 for c in open_capa_rows if (c.audit_id, (c.action_number or "").strip().upper()) in nc_action_keys
+    )
+    open_manual_capas = open_capas - open_nc_linked_capas
 
     total_sigs = len(signatures)
     expected_sigs = total_audits * 3
-    sig_pct = round(min(100.0, (total_sigs / expected_sigs) * 100.0), 1) if expected_sigs > 0 else 0.0
+    sig_pct = safe_pct(total_sigs, expected_sigs, cap_100=True)
 
     kpis = DashboardKpisOut(
         total_plans=len(filtered_plans),
         approved_plans=sum(1 for p in filtered_plans if p.status == "APPROVED"),
         total_audits=total_audits,
+        draft_audits=draft_audits_count,
         closed_audits=closed_audits,
         open_audits=open_audits,
         audit_closure_pct=audit_closure_pct,
@@ -496,6 +548,10 @@ def get_executive_dashboard(
         closed_capas=closed_capas,
         cancelled_capas=cancelled_capas,
         capa_closure_pct=capa_closure_pct,
+        nc_linked_capas=nc_linked_capas,
+        manual_capas=manual_capas,
+        open_nc_linked_capas=open_nc_linked_capas,
+        open_manual_capas=open_manual_capas,
         total_signatures=total_sigs,
         expected_signatures=expected_sigs,
         signature_completion_pct=sig_pct,
@@ -581,7 +637,7 @@ def get_executive_dashboard(
         d_obj = dept_map.get(did)
         f_obj = fac_map.get(d_obj.factory_id) if d_obj else None
         ev = st_d["compliant_count"] + st_d["non_compliant_count"]
-        comp_p = round((st_d["compliant_count"] / ev) * 100.0, 1) if ev > 0 else 0.0
+        comp_p = safe_pct(st_d["compliant_count"], ev)
         by_department.append(
             DashboardDepartmentRowOut(
                 factory_id=d_obj.factory_id if d_obj else 0,
@@ -613,7 +669,7 @@ def get_executive_dashboard(
         DashboardAuditorContributionOut(
             auditor_name=name,
             audits_count=cnt,
-            share_pct=round((cnt / total_auditor_assignments) * 100.0, 1) if total_auditor_assignments > 0 else 0.0,
+            share_pct=safe_pct(cnt, total_auditor_assignments),
         )
         for name, cnt in sorted(auditor_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     ]
@@ -678,13 +734,14 @@ def get_executive_dashboard(
 
 @router.get("/management-review/print")
 def print_management_review_a4(
+    include_drafts: bool = Query(default=False),
     current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
 ):
     """Official ISO 9001 Clause 9.3 A4 Management Review Pack with logo and enterprise styling."""
-    pack = get_management_review(current_user=current_user, db=db)
+    pack = get_management_review(include_drafts=include_drafts, current_user=current_user, db=db)
     fac_rows = "".join(
-        f"<tr><td><code>{esc(f.factory_code)}</code></td><td><strong>{esc(f.factory_name)}</strong></td>"
+        f'<tr><td><bdi dir="ltr" class="bidi-ltr"><code>{esc(f.factory_code)}</code></bdi></td><td><strong>{esc(f.factory_name)}</strong></td>'
         f"<td>{f.total_audits}</td><td>{f.closed_audits}</td><td>{f.open_capas}</td><td>{f.closed_capas}</td></tr>"
         for f in pack.by_factory
     ) or "<tr><td colspan='6'>لا توجد مصانع ضمن النطاق / No factories in scope</td></tr>"
@@ -698,13 +755,13 @@ def print_management_review_a4(
   <table class="meta-strip">
     <tr>
       <td class="meta-lbl">مُعد التقرير</td><td>{esc(current_user.display_name)}</td>
-      <td class="meta-lbl">الدور الوظيفي</td><td>{esc(current_user.role_key)}</td>
+      <td class="meta-lbl">الدور الوظيفي</td><td><bdi dir="ltr" class="bidi-ltr">{esc(current_user.role_key)}</bdi></td>
     </tr>
   </table>
   <h2>1. المؤشرات التنفيذية المجمّعة (KPIs)</h2>
   <table class="data-tbl">
     <thead><tr><th>إجمالي الخطط</th><th>المعتمدة</th><th>المراجعات</th><th>المغلقة</th><th>نسبة إنجاز المراجعات</th><th>CAPA مفتوحة</th><th>CAPA مغلقة</th><th>نسبة إغلاق CAPA</th></tr></thead>
-    <tbody><tr><td>{pack.kpis.total_plans}</td><td>{pack.kpis.approved_plans}</td><td>{pack.kpis.total_audits}</td><td>{pack.kpis.closed_audits}</td><td><strong>{pack.kpis.audit_completion_pct}%</strong></td><td>{pack.kpis.open_capas}</td><td>{pack.kpis.closed_capas}</td><td><strong>{pack.kpis.capa_closure_pct}%</strong></td></tr></tbody>
+    <tbody><tr><td>{pack.kpis.total_plans}</td><td>{pack.kpis.approved_plans}</td><td>{pack.kpis.total_audits}</td><td>{pack.kpis.closed_audits}</td><td>{_fmt_print_pct(pack.kpis.audit_completion_pct)}</td><td>{pack.kpis.open_capas}</td><td>{pack.kpis.closed_capas}</td><td>{_fmt_print_pct(pack.kpis.capa_closure_pct)}</td></tr></tbody>
   </table>
   <h2>2. التفصيل حسب المصنع / الموقع</h2>
   <table class="data-tbl">

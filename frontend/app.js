@@ -69,19 +69,48 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function showMsg(text, isError = false) {
-    const isLoginVisible = !$("login-view").classList.contains("hidden");
-    const box = $("global-msg");
-    if (isLoginVisible && $("login-msg-slot")) {
-      const slot = $("login-msg-slot");
-      slot.textContent = text;
-      slot.className = "msg " + (isError ? "msg-err" : "msg-ok");
-      slot.classList.remove("hidden");
-      return;
+  function bidiEl(text) {
+    const b = document.createElement("bdi");
+    b.dir = "ltr";
+    b.className = "bidi-ltr";
+    b.textContent = String(text ?? "");
+    return b;
+  }
+
+  function fmtFraction(done, total) {
+    return bidiEl(`${done} / ${total}`);
+  }
+
+  function fmtPct(val) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) {
+      return { isNA: true, text: "—", el: null };
     }
-    box.textContent = text;
-    box.className = "msg " + (isError ? "msg-err" : "msg-ok");
-    box.classList.remove("hidden");
+    const txt = `${val}%`;
+    return { isNA: false, text: txt, el: bidiEl(txt) };
+  }
+
+  function appendParts(container, parts) {
+    parts.forEach((p) => {
+      if (p === null || p === undefined) return;
+      if (typeof p === "string" || typeof p === "number") {
+        container.appendChild(document.createTextNode(String(p)));
+      } else {
+        container.appendChild(p);
+      }
+    });
+  }
+
+  function showMsgParts(parts, isError = false) {
+    const isLoginVisible = !$("login-view").classList.contains("hidden");
+    const target = isLoginVisible && $("login-msg-slot") ? $("login-msg-slot") : $("global-msg");
+    target.textContent = "";
+    appendParts(target, parts);
+    target.className = "msg " + (isError ? "msg-err" : "msg-ok");
+    target.classList.remove("hidden");
+  }
+
+  function showMsg(text, isError = false) {
+    showMsgParts([String(text ?? "")], isError);
   }
 
   function clearMsg() {
@@ -454,9 +483,17 @@
     $("user-badge").classList.remove("hidden");
   }
 
-  function cell(text) {
+  function cell(text, className = "") {
     const td = document.createElement("td");
+    if (className) td.className = className;
     td.textContent = String(text ?? "");
+    return td;
+  }
+
+  function cellBidi(text, nowrap = true) {
+    const td = document.createElement("td");
+    if (nowrap) td.className = "td-nowrap";
+    td.appendChild(bidiEl(text));
     return td;
   }
 
@@ -533,79 +570,117 @@
     }
   }
 
+  function setChartEmptyState(canvasEl, isEmpty, message) {
+    if (!canvasEl) return;
+    const card = canvasEl.closest(".chart-card");
+    if (!card) return;
+    let emptyBox = card.querySelector(".chart-empty");
+    if (isEmpty) {
+      card.classList.add("chart-card-empty");
+      if (!emptyBox) {
+        emptyBox = document.createElement("div");
+        emptyBox.className = "chart-empty";
+        card.appendChild(emptyBox);
+      }
+      emptyBox.textContent = message;
+    } else {
+      card.classList.remove("chart-card-empty");
+      if (emptyBox) emptyBox.remove();
+    }
+  }
+
   function renderExecutiveCharts(data) {
     if (typeof Chart === "undefined") return;
     const months = currentLang === "ar" ? MONTHS_AR : MONTHS_EN;
     const isDark = document.documentElement.classList.contains("dark");
     const tickColor = isDark ? "#CBD5E1" : "#475569";
     const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(148, 163, 184, 0.22)";
+    const chartPadding = { top: 8, right: 14, bottom: 12, left: 14 };
 
     // 1. Monthly Audits ONLY (Bar)
     destroyChart("trend");
     const trendEl = $("chart-monthly-trend");
     if (trendEl) {
-      dashCharts.trend = new Chart(trendEl.getContext("2d"), {
-        type: "bar",
-        data: {
-          labels: months,
-          datasets: [
-            {
-              label: currentLang === "ar" ? "عدد المراجعات" : "Audits",
-              data: data.monthly_trend.map((p) => p.audits_count),
-              backgroundColor: "rgba(24, 59, 99, 0.85)",
-              borderRadius: 5,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: tickColor } } },
-          scales: {
-            x: { ticks: { color: tickColor }, grid: { display: false } },
-            y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+      const hasAudits = (data.monthly_trend || []).some((p) => p.audits_count > 0);
+      setChartEmptyState(
+        trendEl,
+        !hasAudits,
+        currentLang === "ar" ? "لا توجد مراجعات ضمن الفلاتر الحالية" : "No audits in current filters"
+      );
+      if (hasAudits) {
+        dashCharts.trend = new Chart(trendEl.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: months,
+            datasets: [
+              {
+                label: currentLang === "ar" ? "عدد المراجعات" : "Audits",
+                data: data.monthly_trend.map((p) => p.audits_count),
+                backgroundColor: "rgba(24, 59, 99, 0.85)",
+                borderRadius: 5,
+              },
+            ],
           },
-        },
-      });
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: chartPadding },
+            plugins: { legend: { labels: { color: tickColor } } },
+            scales: {
+              x: { ticks: { color: tickColor, autoSkip: false, maxRotation: 45, minRotation: 0 }, grid: { display: false } },
+              y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+            },
+          },
+        });
+      }
     }
 
     // 2. Monthly Non-Conformities ONLY (Line Chart connecting ONLY values > 0 via spanGaps)
     destroyChart("ncTrend");
     const ncTrendEl = $("chart-monthly-nc");
     if (ncTrendEl) {
-      const ncSeries = data.monthly_trend.map((p) => (p.nc_count > 0 ? p.nc_count : null));
-      dashCharts.ncTrend = new Chart(ncTrendEl.getContext("2d"), {
-        type: "line",
-        data: {
-          labels: months,
-          datasets: [
-            {
-              label: currentLang === "ar" ? "حالات عدم المطابقة (NC)" : "Non-Conformities (NC)",
-              data: ncSeries,
-              spanGaps: true,
-              borderColor: "#dc2626",
-              backgroundColor: "rgba(220, 38, 38, 0.15)",
-              borderWidth: 3,
-              tension: 0.35,
-              fill: true,
-              pointRadius: 5,
-              pointHoverRadius: 7,
-              pointBackgroundColor: "#dc2626",
-              pointBorderColor: "#ffffff",
-              pointBorderWidth: 2,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: tickColor } } },
-          scales: {
-            x: { ticks: { color: tickColor }, grid: { display: false } },
-            y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+      const hasNcMonthly = (data.monthly_trend || []).some((p) => p.nc_count > 0);
+      setChartEmptyState(
+        ncTrendEl,
+        !hasNcMonthly,
+        currentLang === "ar" ? "لا توجد حالات عدم مطابقة (NC) مسجلة في النطاق الحالي" : "No Non-Conformities (NC) recorded in current scope"
+      );
+      if (hasNcMonthly) {
+        const ncSeries = data.monthly_trend.map((p) => (p.nc_count > 0 ? p.nc_count : null));
+        dashCharts.ncTrend = new Chart(ncTrendEl.getContext("2d"), {
+          type: "line",
+          data: {
+            labels: months,
+            datasets: [
+              {
+                label: currentLang === "ar" ? "حالات عدم المطابقة (NC)" : "Non-Conformities (NC)",
+                data: ncSeries,
+                spanGaps: true,
+                borderColor: "#dc2626",
+                backgroundColor: "rgba(220, 38, 38, 0.15)",
+                borderWidth: 3,
+                tension: 0.35,
+                fill: true,
+                pointRadius: 5,
+                pointHoverRadius: 7,
+                pointBackgroundColor: "#dc2626",
+                pointBorderColor: "#ffffff",
+                pointBorderWidth: 2,
+              },
+            ],
           },
-        },
-      });
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: chartPadding },
+            plugins: { legend: { labels: { color: tickColor } } },
+            scales: {
+              x: { ticks: { color: tickColor, autoSkip: false, maxRotation: 45, minRotation: 0 }, grid: { display: false } },
+              y: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+            },
+          },
+        });
+      }
     }
 
     // 3. Non-Compliant ONLY by Department (Horizontal Bar)
@@ -613,30 +688,38 @@
     const deptEl = $("chart-dept-compliance");
     if (deptEl) {
       const ncDepts = (data.by_department || []).filter((r) => r.non_compliant_count > 0);
-      dashCharts.dept = new Chart(deptEl.getContext("2d"), {
-        type: "bar",
-        data: {
-          labels: ncDepts.length ? ncDepts.map((r) => r.department_name) : [currentLang === "ar" ? "لا توجد حالات عدم مطابقة" : "No Non-Conformities"],
-          datasets: [
-            {
-              label: currentLang === "ar" ? "غير مطابق (NC)" : "Non-Compliant",
-              data: ncDepts.length ? ncDepts.map((r) => r.non_compliant_count) : [0],
-              backgroundColor: "#dc2626",
-              borderRadius: 4,
-            },
-          ],
-        },
-        options: {
-          indexAxis: "y",
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: tickColor } } },
-          scales: {
-            x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
-            y: { ticks: { color: tickColor }, grid: { display: false } },
+      setChartEmptyState(
+        deptEl,
+        !ncDepts.length,
+        currentLang === "ar" ? "لا توجد حالات عدم مطابقة على الإدارات في النطاق الحالي" : "No department Non-Conformities in current scope"
+      );
+      if (ncDepts.length) {
+        dashCharts.dept = new Chart(deptEl.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: ncDepts.map((r) => r.department_name),
+            datasets: [
+              {
+                label: currentLang === "ar" ? "غير مطابق (NC)" : "Non-Compliant",
+                data: ncDepts.map((r) => r.non_compliant_count),
+                backgroundColor: "#dc2626",
+                borderRadius: 4,
+              },
+            ],
           },
-        },
-      });
+          options: {
+            indexAxis: "y",
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: chartPadding },
+            plugins: { legend: { labels: { color: tickColor } } },
+            scales: {
+              x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+              y: { ticks: { color: tickColor }, grid: { display: false } },
+            },
+          },
+        });
+      }
     }
 
     // 4. Auditor Contribution Doughnut (Real Auditor Names from audit_plan_items)
@@ -644,31 +727,38 @@
     const audEl = $("chart-auditor-contrib");
     if (audEl) {
       const audRows = data.by_auditor || [];
-      const audPalette = ["#183b63", "#059669", "#0284c7", "#d97706", "#7c3aed", "#dc2626", "#0d9488", "#4f46e5"];
-      dashCharts.auditors = new Chart(audEl.getContext("2d"), {
-        type: "doughnut",
-        data: {
-          labels: audRows.length
-            ? audRows.map((a) => `${a.auditor_name} (${a.audits_count} — ${a.share_pct}%)`)
-            : [currentLang === "ar" ? "لا توجد بيانات مراجعين" : "No Auditor Data"],
-          datasets: [{
-            data: audRows.length ? audRows.map((a) => a.audits_count) : [1],
-            backgroundColor: audRows.length
-              ? audRows.map((_, i) => audPalette[i % audPalette.length])
-              : ["#e2e8f0"],
-            borderWidth: 2,
-            borderColor: isDark ? "#111827" : "#ffffff",
-          }],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: "58%",
-          plugins: {
-            legend: { position: "bottom", labels: { color: tickColor, boxWidth: 12, padding: 10 } },
+      setChartEmptyState(
+        audEl,
+        !audRows.length,
+        currentLang === "ar" ? "لا توجد بيانات مساهمة مراجعين في النطاق الحالي" : "No auditor contribution data in current scope"
+      );
+      if (audRows.length) {
+        const audPalette = ["#183b63", "#059669", "#0284c7", "#d97706", "#7c3aed", "#dc2626", "#0d9488", "#4f46e5"];
+        dashCharts.auditors = new Chart(audEl.getContext("2d"), {
+          type: "doughnut",
+          data: {
+            labels: audRows.map((a) => {
+              const p = fmtPct(a.share_pct);
+              return `${a.auditor_name} (${a.audits_count} — ${p.text})`;
+            }),
+            datasets: [{
+              data: audRows.map((a) => a.audits_count),
+              backgroundColor: audRows.map((_, i) => audPalette[i % audPalette.length]),
+              borderWidth: 2,
+              borderColor: isDark ? "#111827" : "#ffffff",
+            }],
           },
-        },
-      });
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: chartPadding },
+            cutout: "58%",
+            plugins: {
+              legend: { position: "bottom", labels: { color: tickColor, boxWidth: 12, padding: 10 } },
+            },
+          },
+        });
+      }
     }
 
     // 5. Top NC Clauses Bar
@@ -676,28 +766,36 @@
     const clausesEl = $("chart-top-clauses");
     if (clausesEl) {
       const topC = data.top_nc_clauses || [];
-      dashCharts.clauses = new Chart(clausesEl.getContext("2d"), {
-        type: "bar",
-        data: {
-          labels: topC.length ? topC.map((c) => c.clause_ref) : [currentLang === "ar" ? "لا توجد حالات عدم مطابقة" : "No NCs"],
-          datasets: [{
-            label: currentLang === "ar" ? "تكرار عدم المطابقة" : "NC Count",
-            data: topC.length ? topC.map((c) => c.nc_count) : [0],
-            backgroundColor: "#dc2626",
-            borderRadius: 4,
-          }],
-        },
-        options: {
-          indexAxis: "y",
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: tickColor } } },
-          scales: {
-            x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
-            y: { ticks: { color: tickColor }, grid: { display: false } },
+      setChartEmptyState(
+        clausesEl,
+        !topC.length,
+        currentLang === "ar" ? "لا توجد بنود مخالفة مسجلة في النطاق الحالي" : "No non-compliant clauses recorded in current scope"
+      );
+      if (topC.length) {
+        dashCharts.clauses = new Chart(clausesEl.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: topC.map((c) => c.clause_ref),
+            datasets: [{
+              label: currentLang === "ar" ? "تكرار عدم المطابقة" : "NC Count",
+              data: topC.map((c) => c.nc_count),
+              backgroundColor: "#dc2626",
+              borderRadius: 4,
+            }],
           },
-        },
-      });
+          options: {
+            indexAxis: "y",
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: chartPadding },
+            plugins: { legend: { labels: { color: tickColor } } },
+            scales: {
+              x: { beginAtZero: true, ticks: { precision: 0, color: tickColor }, grid: { color: gridColor } },
+              y: { ticks: { color: tickColor }, grid: { display: false } },
+            },
+          },
+        });
+      }
     }
   }
 
@@ -722,19 +820,20 @@
     filtered.forEach((r, idx) => {
       const tr = document.createElement("tr");
       tr.append(
-        cell(idx + 1),
-        cell(r.audit_number),
+        cell(idx + 1, "td-nowrap"),
+        cellBidi(r.audit_number, true),
         cell(r.factory_name),
         cell(r.department_name),
-        cell(`${r.year} ${r.quarter}`),
-        cell(`${r.signatures_count} / 3`),
-        cell(r.nc_count),
-        cell(r.open_capas_count)
+        cellBidi(`${r.year} ${r.quarter}`, true),
+        cellBidi(`${r.signatures_count} / 3`, true),
+        cell(r.nc_count, "td-nowrap"),
+        cell(r.open_capas_count, "td-nowrap")
       );
       const stTd = document.createElement("td");
+      stTd.className = "td-nowrap";
       const badge = document.createElement("span");
-      badge.className = "badge " + (r.status === "CLOSED" ? "badge-ok" : r.status === "IN_PROGRESS" ? "badge-warn" : "");
-      badge.textContent = r.status;
+      badge.className = "badge " + (r.status === "CLOSED" ? "badge-ok" : r.status === "IN_PROGRESS" ? "badge-warn" : "badge-neutral");
+      badge.appendChild(bidiEl(r.status));
       stTd.appendChild(badge);
       tr.appendChild(stTd);
       tb.appendChild(tr);
@@ -748,6 +847,8 @@
     if ($("dash-filter-year").value) params.set("year", $("dash-filter-year").value);
     if ($("dash-filter-quarter").value) params.set("quarter", $("dash-filter-quarter").value);
     if ($("dash-filter-status").value) params.set("audit_status", $("dash-filter-status").value);
+    const incDrafts = $("dash-filter-include-drafts") && $("dash-filter-include-drafts").checked;
+    if (incDrafts) params.set("include_drafts", "true");
 
     const qs = params.toString();
     const data = await (await apiFetch(`/api/v1/reports/dashboard${qs ? "?" + qs : ""}`)).json();
@@ -768,15 +869,86 @@
       true
     );
 
-    // Render 5 Executive KPI cards
+    // Update Drafts indicator badge
     const k = data.kpis;
+    const draftBadge = $("dash-draft-badge");
+    if (draftBadge) {
+      const draftCnt = k.draft_audits ?? 0;
+      if (draftCnt > 0) {
+        draftBadge.textContent = "";
+        if (currentLang === "ar") {
+          const lbl = incDrafts || $("dash-filter-status").value === "DRAFT"
+            ? "مسودات مُضمّنة: "
+            : "مسودات مستبعدة من المؤشرات: ";
+          appendParts(draftBadge, [lbl, bidiEl(draftCnt)]);
+        } else {
+          const lbl = incDrafts || $("dash-filter-status").value === "DRAFT"
+            ? "Drafts included: "
+            : "Drafts excluded: ";
+          appendParts(draftBadge, [lbl, bidiEl(draftCnt)]);
+        }
+        draftBadge.classList.remove("hidden");
+      } else {
+        draftBadge.classList.add("hidden");
+      }
+    }
+
+    // Render 5 Executive KPI cards (zero-denominator -> neutral "—", BiDi-isolated fractions)
     const kTitles = I18N[currentLang].dashKpis;
+    const pClosure = fmtPct(k.audit_closure_pct);
+    const pComp = fmtPct(k.compliance_pct);
+    const pCapa = fmtPct(k.capa_closure_pct);
+    const pSig = fmtPct(k.signature_completion_pct);
+    const evalTotal = k.compliant_responses + k.non_compliant_responses;
+    const openManual = k.open_manual_capas ?? 0;
+
+    const capaSubParts = currentLang === "ar"
+      ? [
+          bidiEl("CAPA"), ": ", bidiEl(k.open_capas), " مفتوحة / ", bidiEl(k.closed_capas), " مغلقة",
+          ...(openManual > 0 && k.non_compliant_responses === 0
+            ? [" (", bidiEl(openManual), " يدوية/وقائية)"]
+            : []),
+        ]
+      : [
+          "CAPA: ", bidiEl(k.open_capas), " open / ", bidiEl(k.closed_capas), " closed",
+          ...(openManual > 0 && k.non_compliant_responses === 0
+            ? [` (${openManual} manual/preventive)`]
+            : []),
+        ];
+
     const cards = [
-      { title: kTitles[0], val: `${k.audit_closure_pct}%`, sub: `${k.closed_audits} / ${k.total_audits}` },
-      { title: kTitles[1], val: `${k.compliance_pct}%`, sub: `${k.compliant_responses} / ${k.compliant_responses + k.non_compliant_responses}` },
-      { title: kTitles[2], val: `${k.non_compliant_responses}`, sub: `CAPA: ${k.open_capas} open / ${k.closed_capas} closed` },
-      { title: kTitles[3], val: `${k.approved_plans} / ${k.total_plans}`, sub: `CAPA Closure: ${k.capa_closure_pct}%` },
-      { title: kTitles[4], val: `${k.signature_completion_pct}%`, sub: `${k.total_signatures} / ${k.expected_signatures}` },
+      {
+        title: kTitles[0],
+        valParts: [pClosure.isNA ? "—" : pClosure.el],
+        isNA: pClosure.isNA,
+        subParts: [fmtFraction(k.closed_audits, k.total_audits)],
+      },
+      {
+        title: kTitles[1],
+        valParts: [pComp.isNA ? "—" : pComp.el],
+        isNA: pComp.isNA,
+        subParts: evalTotal > 0 ? [fmtFraction(k.compliant_responses, evalTotal)] : [currentLang === "ar" ? "لا توجد بنود مُقيّمة" : "No evaluated items"],
+      },
+      {
+        title: kTitles[2],
+        valParts: [bidiEl(k.non_compliant_responses)],
+        isNA: false,
+        subParts: capaSubParts,
+      },
+      {
+        title: kTitles[3],
+        valParts: [fmtFraction(k.approved_plans, k.total_plans)],
+        isNA: false,
+        subParts: currentLang === "ar"
+          ? ["إغلاق ", bidiEl("CAPA"), ": ", pCapa.isNA ? "—" : pCapa.el]
+          : ["CAPA Closure: ", pCapa.isNA ? "—" : pCapa.el],
+      },
+      {
+        title: kTitles[4],
+        valParts: [pSig.isNA ? "—" : pSig.el],
+        isNA: pSig.isNA,
+        subParts: k.expected_signatures > 0 ? [fmtFraction(k.total_signatures, k.expected_signatures)] : [currentLang === "ar" ? "لا توجد مراجعات نشطة" : "No active audits"],
+      },
     ];
     const dGrid = $("dash-kpi-grid");
     dGrid.innerHTML = "";
@@ -787,30 +959,94 @@
       l.className = "kpi-label";
       l.textContent = c.title;
       const v = document.createElement("div");
-      v.className = "kpi-val";
-      v.textContent = c.val;
+      v.className = "kpi-val" + (c.isNA ? " kpi-val-na" : "");
+      appendParts(v, c.valParts);
       const s = document.createElement("div");
       s.className = "kpi-sub";
-      s.textContent = c.sub;
+      appendParts(s, c.subParts);
       box.append(l, v, s);
       dGrid.appendChild(box);
     });
 
-    // Render 4 Executive Synthesis cards
+    // Render 4 Executive Synthesis cards (strictly BiDi-isolated, natural Arabic phrasing)
     const topDept = (data.by_department || []).find((d) => d.non_compliant_count > 0);
     const topClause = (data.top_nc_clauses || [])[0];
+    const topDeptPct = topDept ? fmtPct(topDept.compliance_pct) : null;
+
     const synthItems = currentLang === "ar"
       ? [
-          { t: "الموقف التنفيذي للخطة", b: `تم إغلاق ${k.closed_audits} من أصل ${k.total_audits} مراجعة بنسبة ${k.audit_closure_pct}% (${k.approved_plans} خطط معتمدة).` },
-          { t: "الإدارة الأعلى ملاحظات", b: topDept ? `${topDept.department_name} (${topDept.non_compliant_count} عدم مطابقة، مطابقة ${topDept.compliance_pct}%).` : "لا توجد حالات عدم مطابقة مسجلة في النطاق الحالي." },
-          { t: "أكثر البنود تأثراً", b: topClause ? `البند ${topClause.clause_ref} بتكرار (${topClause.nc_count}) حالة عدم مطابقة.` : "لا توجد بنود مخالفة مسجلة." },
-          { t: "موقف CAPA والتوقيعات", b: `إغلاق CAPA: ${k.capa_closure_pct}% (${k.open_capas} مفتوحة) | اكتمال التوقيعات: ${k.signature_completion_pct}%.` },
+          {
+            t: "الموقف التنفيذي للخطة",
+            parts: k.total_audits > 0
+              ? [
+                  "تم إغلاق ", bidiEl(k.closed_audits), " من أصل ", bidiEl(k.total_audits),
+                  " مراجعة (نسبة الإنجاز: ", pClosure.isNA ? "—" : pClosure.el,
+                  ") — عدد الخطط المعتمدة: ", bidiEl(k.approved_plans), ".",
+                ]
+              : [
+                  "لا توجد مراجعات نشطة في النطاق الحالي — عدد الخطط المعتمدة: ",
+                  bidiEl(k.approved_plans), ".",
+                ],
+          },
+          {
+            t: "الإدارة الأعلى ملاحظات",
+            parts: topDept
+              ? [
+                  topDept.department_name, " (", bidiEl(topDept.non_compliant_count),
+                  " عدم مطابقة، نسبة المطابقة: ", topDeptPct.isNA ? "—" : topDeptPct.el, ").",
+                ]
+              : ["لا توجد حالات عدم مطابقة مسجلة في النطاق الحالي."],
+          },
+          {
+            t: "أكثر البنود تأثراً",
+            parts: topClause
+              ? [
+                  "البند ", bidiEl(topClause.clause_ref), " بتكرار ",
+                  bidiEl(topClause.nc_count), " حالة عدم مطابقة.",
+                ]
+              : ["لا توجد بنود مخالفة مسجلة."],
+          },
+          {
+            t: "موقف CAPA والتوقيعات",
+            parts: [
+              "موقف ", bidiEl("CAPA"), ": ", bidiEl(k.closed_capas), " مغلقة / ",
+              bidiEl(k.open_capas), " مفتوحة (نسبة الإغلاق: ", pCapa.isNA ? "—" : pCapa.el,
+              ") | اكتمال التوقيعات: ", pSig.isNA ? "—" : pSig.el, ".",
+              ...(openManual > 0 && k.non_compliant_responses === 0
+                ? [" — ملاحظة: توجد ", bidiEl(openManual), " إجراءات مفتوحة يدوياً أو وقائياً دون بند عدم مطابقة."]
+                : []),
+            ],
+          },
         ]
       : [
-          { t: "Plan Execution Status", b: `Closed ${k.closed_audits}/${k.total_audits} audits (${k.audit_closure_pct}%), ${k.approved_plans} approved plans.` },
-          { t: "Top NC Department", b: topDept ? `${topDept.department_name} (${topDept.non_compliant_count} NCs, ${topDept.compliance_pct}% compliant).` : "No non-conformities recorded in current scope." },
-          { t: "Top Affected Clause", b: topClause ? `Clause ${topClause.clause_ref} (${topClause.nc_count} NCs).` : "No non-compliant clauses recorded." },
-          { t: "CAPA & Signatures", b: `CAPA Closure: ${k.capa_closure_pct}% (${k.open_capas} open) | Signatures: ${k.signature_completion_pct}%.` },
+          {
+            t: "Plan Execution Status",
+            parts: [
+              "Closed ", fmtFraction(k.closed_audits, k.total_audits),
+              " audits (", pClosure.isNA ? "N/A" : pClosure.el,
+              ") — Approved plans: ", bidiEl(k.approved_plans), ".",
+            ],
+          },
+          {
+            t: "Top NC Department",
+            parts: topDept
+              ? [topDept.department_name, " (", bidiEl(topDept.non_compliant_count), " NCs, ", topDeptPct.isNA ? "N/A" : topDeptPct.el, " compliant)."]
+              : ["No non-conformities recorded in current scope."],
+          },
+          {
+            t: "Top Affected Clause",
+            parts: topClause
+              ? ["Clause ", bidiEl(topClause.clause_ref), " (", bidiEl(topClause.nc_count), " NCs)."]
+              : ["No non-compliant clauses recorded."],
+          },
+          {
+            t: "CAPA & Signatures",
+            parts: [
+              "CAPA: ", bidiEl(k.closed_capas), " closed / ", bidiEl(k.open_capas),
+              " open (Closure: ", pCapa.isNA ? "N/A" : pCapa.el,
+              ") | Signatures: ", pSig.isNA ? "N/A" : pSig.el, ".",
+            ],
+          },
         ];
     const sGrid = $("dash-synthesis-grid");
     sGrid.innerHTML = "";
@@ -822,7 +1058,7 @@
       tt.textContent = it.t;
       const bb = document.createElement("div");
       bb.className = "synth-body";
-      bb.textContent = it.b;
+      appendParts(bb, it.parts);
       card.append(tt, bb);
       sGrid.appendChild(card);
     });
@@ -986,9 +1222,9 @@
         cell(doc.id),
         cell(fName),
         cell(dName),
-        cell(doc.doc_code),
+        cellBidi(doc.doc_code, true),
         cell(doc.doc_title),
-        cell(`Issue ${doc.issue_no} / Rev ${doc.rev_no}`)
+        cellBidi(`Issue ${doc.issue_no} / Rev ${doc.rev_no}`, true)
       );
       const stTd = document.createElement("td");
       const badge = document.createElement("span");
@@ -1054,16 +1290,18 @@
     $("user-badge").textContent = `${me.display_name} (${me.role_key})`;
     showPortal();
 
-    const kpis = await (await apiFetch("/api/v1/reports/kpis")).json();
+    const incDrafts = $("dash-filter-include-drafts") && $("dash-filter-include-drafts").checked;
+    const kpis = await (await apiFetch(`/api/v1/reports/kpis${incDrafts ? "?include_drafts=true" : ""}`)).json();
     const labels = I18N[currentLang].kpis;
+    const topPct = fmtPct(kpis.audit_completion_pct);
     const vals = [
-      kpis.total_plans,
-      kpis.approved_plans,
-      kpis.total_audits,
-      kpis.closed_audits,
-      kpis.open_capas,
-      kpis.pending_verification_capas ?? 0,
-      `${kpis.audit_completion_pct}%`,
+      { text: String(kpis.total_plans), isNA: false },
+      { text: String(kpis.approved_plans), isNA: false },
+      { text: String(kpis.total_audits), isNA: false },
+      { text: String(kpis.closed_audits), isNA: false },
+      { text: String(kpis.open_capas), isNA: false },
+      { text: String(kpis.pending_verification_capas ?? 0), isNA: false },
+      { el: topPct.isNA ? null : topPct.el, text: topPct.text, isNA: topPct.isNA },
     ];
     if ($("capa-sla-escalate-btn")) {
       const canEscalate = me.role_key === "admin" || me.role_key === "quality_manager";
@@ -1078,8 +1316,9 @@
       l.className = "kpi-label";
       l.textContent = lbl;
       const v = document.createElement("div");
-      v.className = "kpi-val";
-      v.textContent = String(vals[i]);
+      v.className = "kpi-val" + (vals[i].isNA ? " kpi-val-na" : "");
+      if (vals[i].el) v.appendChild(vals[i].el);
+      else v.textContent = vals[i].text;
       box.append(l, v);
       grid.appendChild(box);
     });
@@ -2483,7 +2722,13 @@
     $("capa-sla-escalate-btn").addEventListener("click", async () => {
       try {
         const res = await (await apiFetch("/api/v1/capa-actions/escalate-overdue-voe", { method: "POST" })).json();
-        showMsg(`تم فحص تأخر التحقق (${res.checked_date}): ${res.overdue_count} إجراء متأخر تم تصعيده في صندوق الإشعارات.`);
+        showMsgParts([
+          "تم فحص تأخر التحقق (",
+          bidiEl(res.checked_date),
+          "): ",
+          bidiEl(res.overdue_count),
+          " إجراءات متأخرة تم تصعيدها في صندوق الإشعارات.",
+        ]);
         await loadEvents();
       } catch (err) { showMsg(err.message, true); }
     });
@@ -2760,12 +3005,19 @@
     });
   });
 
+  if ($("dash-filter-include-drafts")) {
+    $("dash-filter-include-drafts").addEventListener("change", () => {
+      loadDashboard().catch((err) => showMsg(err.message, true));
+    });
+  }
+
   $("dash-reset-filters").addEventListener("click", () => {
     ["dash-filter-factory", "dash-filter-year", "dash-filter-quarter", "dash-filter-dept", "dash-filter-status"].forEach((id) => {
       $(id).value = "";
     });
+    if ($("dash-filter-include-drafts")) $("dash-filter-include-drafts").checked = false;
     $("dash-matrix-search").value = "";
-    loadExecutiveDashboard().catch((err) => showMsg(err.message, true));
+    loadDashboard().catch((err) => showMsg(err.message, true));
   });
 
   $("dash-print-btn").addEventListener("click", () => { window.print(); });

@@ -36,8 +36,15 @@ def test_kpis_and_csv_export_strictly_scoped(api_ctx):
     complete_required_signatures(client, ids["org1_id"], a1["id"], admin1_hdrs, auditee1_hdrs)
     assert client.post(f"/api/v1/audits/{a1['id']}/close", headers=admin1_hdrs).status_code == 200
 
-    # Org1 admin sees both audits (1 closed / 2 total = 50.0%)
-    k_admin1 = client.get("/api/v1/reports/kpis", headers=admin1_hdrs).json()
+    # Default KPIs exclude DRAFT audits (1 closed / 1 active = 100.0%, draft_audits=1)
+    k_admin1_default = client.get("/api/v1/reports/kpis", headers=admin1_hdrs).json()
+    assert k_admin1_default["total_audits"] == 1
+    assert k_admin1_default["draft_audits"] == 1
+    assert k_admin1_default["closed_audits"] == 1
+    assert k_admin1_default["audit_completion_pct"] == 100.0
+
+    # With include_drafts=true, Org1 admin sees both audits (1 closed / 2 total = 50.0%)
+    k_admin1 = client.get("/api/v1/reports/kpis?include_drafts=true", headers=admin1_hdrs).json()
     assert k_admin1["total_audits"] == 2
     assert k_admin1["closed_audits"] == 1
     assert k_admin1["audit_completion_pct"] == 50.0

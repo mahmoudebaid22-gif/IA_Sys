@@ -193,7 +193,17 @@ def _base_css(is_draft: bool = False) -> str:
   .badge-ok {{ background: #dcfce7; color: #166534; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
   .badge-err {{ background: #fee2e2; color: #991b1b; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
   .badge-warn {{ background: #fef3c7; color: #92400e; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
-  @media print {{ .no-print {{ display: none !important; }} body {{ padding: 0; }} }}
+  .bidi-ltr {{ direction: ltr; unicode-bidi: isolate; display: inline-block; }}
+  .muted-na {{ color: #64748b; font-weight: 600; }}
+  h2, h3 {{ break-after: avoid; page-break-after: avoid; }}
+  table.data-tbl thead {{ display: table-header-group; }}
+  table.data-tbl tr, .meta-strip, .iso-header, .sig-tbl {{ break-inside: avoid; page-break-inside: avoid; }}
+  @media print {{
+    .no-print {{ display: none !important; }}
+    body {{ padding: 0; }}
+    h2, h3 {{ break-after: avoid !important; page-break-after: avoid !important; }}
+    table.data-tbl tr, .meta-strip, .iso-header, .sig-tbl {{ break-inside: avoid !important; page-break-inside: avoid !important; }}
+  }}
   {watermark}"""
 
 
@@ -219,9 +229,9 @@ def build_iso_header_html(
         <div class="iso-sub">{esc(subtitle_ar)}</div>
       </td>
       <td style="width:26%;" class="iso-meta-box">
-        <div><strong>رمز النموذج:</strong> <code>{esc(form_code)}</code></div>
-        <div><strong>الإصدار:</strong> {esc(issue_rev)}</div>
-        <div><strong>المعيار:</strong> ISO 9001:2015</div>
+        <div><strong>رمز النموذج:</strong> <bdi dir="ltr" class="bidi-ltr"><code>{esc(form_code)}</code></bdi></div>
+        <div><strong>الإصدار:</strong> <bdi dir="ltr" class="bidi-ltr">{esc(issue_rev)}</bdi></div>
+        <div><strong>المعيار:</strong> <bdi dir="ltr" class="bidi-ltr">ISO 9001:2015</bdi></div>
       </td>
     </tr>
   </table>"""
@@ -238,9 +248,9 @@ def build_dual_docs_table_html(docs: Iterable[object]) -> str:
     for i in range(mid):
         d1 = left_col[i]
         d2 = right_col[i] if i < len(right_col) else None
-        c1 = f"<td><code>{esc(getattr(d1, 'doc_code', ''))}</code></td><td>{esc(getattr(d1, 'doc_title', ''))}</td><td>{esc(getattr(d1, 'issue_no', '1'))}/{esc(getattr(d1, 'rev_no', '0'))}</td>"
+        c1 = f'<td><bdi dir="ltr" class="bidi-ltr"><code>{esc(getattr(d1, "doc_code", ""))}</code></bdi></td><td>{esc(getattr(d1, "doc_title", ""))}</td><td><bdi dir="ltr" class="bidi-ltr">{esc(getattr(d1, "issue_no", "1"))}/{esc(getattr(d1, "rev_no", "0"))}</bdi></td>'
         if d2 is not None:
-            c2 = f"<td><code>{esc(getattr(d2, 'doc_code', ''))}</code></td><td>{esc(getattr(d2, 'doc_title', ''))}</td><td>{esc(getattr(d2, 'issue_no', '1'))}/{esc(getattr(d2, 'rev_no', '0'))}</td>"
+            c2 = f'<td><bdi dir="ltr" class="bidi-ltr"><code>{esc(getattr(d2, "doc_code", ""))}</code></bdi></td><td>{esc(getattr(d2, "doc_title", ""))}</td><td><bdi dir="ltr" class="bidi-ltr">{esc(getattr(d2, "issue_no", "1"))}/{esc(getattr(d2, "rev_no", "0"))}</bdi></td>'
         else:
             c2 = "<td>—</td><td>—</td><td>—</td>"
         rows_html.append(f"<tr>{c1}{c2}</tr>")
@@ -281,12 +291,12 @@ def build_three_signatures_footer_html(
         ph = str(getattr(s, "payload_hash", ""))[:14].upper()
         return (
             f'<div class="sig-stamp">✓ معتمد إلكترونياً — {esc(uname)}</div>'
-            f'<div style="font-size:10.5px;color:#475569;">{esc(ts)} UTC | <code>{esc(ph)}</code></div>'
+            f'<div style="font-size:10.5px;color:#475569;"><bdi dir="ltr" class="bidi-ltr">{esc(ts)} UTC</bdi> | <bdi dir="ltr" class="bidi-ltr"><code>{esc(ph)}</code></bdi></div>'
         )
 
     if sigs:
         latest_hash = str(getattr(sigs[-1], "payload_hash", ""))[:16].upper()
-        integrity_html = f'<span style="color:#065f46;font-weight:700;">🔒 سجل موثق وسليم رقمياً (SHA-256: {esc(latest_hash)})</span>'
+        integrity_html = f'<span style="color:#065f46;font-weight:700;">🔒 سجل موثق وسليم رقمياً (<bdi dir="ltr" class="bidi-ltr">SHA-256: {esc(latest_hash)}</bdi>)</span>'
     else:
         integrity_html = '<span style="color:#64748b;">غير موقّع إلكترونياً بعد</span>'
 

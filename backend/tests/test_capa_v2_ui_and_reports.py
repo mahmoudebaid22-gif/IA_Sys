@@ -60,7 +60,7 @@ def test_kpis_and_dashboard_report_pending_verification_capas(api_ctx):
     assert kpis["open_capas"] == 2
     assert kpis["closed_capas"] == 0
 
-    dash = client.get("/api/v1/reports/dashboard", headers=admin_hdrs).json()
+    dash = client.get("/api/v1/reports/dashboard?include_drafts=true", headers=admin_hdrs).json()
     assert dash["kpis"]["pending_verification_capas"] == 1
 
     # Verify EFFECTIVE and close CAPA 1 -> pending_verification_capas drops to 0, closed_capas becomes 1
