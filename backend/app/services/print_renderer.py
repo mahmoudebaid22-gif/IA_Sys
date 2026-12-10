@@ -193,6 +193,10 @@ def _base_css(is_draft: bool = False) -> str:
   .badge-ok {{ background: #dcfce7; color: #166534; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
   .badge-err {{ background: #fee2e2; color: #991b1b; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
   .badge-warn {{ background: #fef3c7; color: #92400e; padding: 1px 7px; border-radius: 10px; font-weight: 700; }}
+  .kpi-pill-green {{ display: inline-block; background: #dcfce7; color: #166534; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }}
+  .kpi-pill-yellow {{ display: inline-block; background: #fef3c7; color: #92400e; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }}
+  .kpi-pill-red {{ display: inline-block; background: #fee2e2; color: #991b1b; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }}
+  .kpi-pill-neutral {{ display: inline-block; background: #e2e8f0; color: #475569; padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }}
   .bidi-ltr {{ direction: ltr; unicode-bidi: isolate; display: inline-block; }}
   .muted-na {{ color: #64748b; font-weight: 600; }}
   h2, h3 {{ break-after: avoid; page-break-after: avoid; }}

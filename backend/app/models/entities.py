@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -376,3 +377,20 @@ class AuditorCertificate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     auditor: Mapped["Auditor"] = relationship(back_populates="certificates")
+
+
+class DashboardKpiConfig(Base):
+    __tablename__ = "dashboard_kpi_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    metric_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    custom_title_ar: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    custom_title_en: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    green_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    yellow_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    filters_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

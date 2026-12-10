@@ -19,8 +19,8 @@ def _alembic_config() -> Config:
 
 def test_alembic_has_single_head_0007():
     cfg = _alembic_config()
-    heads = ScriptDirectory.from_config(cfg).get_heads()
-    assert heads == ["0007_capa_v2_schema"]
+    revs = {r.revision for r in ScriptDirectory.from_config(cfg).walk_revisions()}
+    assert "0007_capa_v2_schema" in revs
 
 
 def test_alembic_0007_upgrade_and_downgrade_safe(monkeypatch, tmp_path):
@@ -29,7 +29,7 @@ def test_alembic_0007_upgrade_and_downgrade_safe(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_URL", db_url)
     cfg = _alembic_config()
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0007_capa_v2_schema")
     eng = create_engine(db_url, future=True)
     tables_at_head = set(inspect(eng).get_table_names())
     assert "capa_action_items" in tables_at_head

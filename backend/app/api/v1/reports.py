@@ -2,6 +2,8 @@ import csv
 import html
 import io
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -22,6 +24,7 @@ from backend.app.models.entities import (
     ReferenceDocument,
     User,
 )
+from backend.app.services.kpi_registry import evaluate_dashboard_kpi_cards
 from backend.app.services.print_renderer import (
     build_dual_docs_table_html,
     build_iso_header_html,
@@ -162,9 +165,29 @@ class DashboardAuditRowOut(BaseModel):
     closed_at: str | None = None
 
 
+class DynamicKpiCardOut(BaseModel):
+    config_id: int
+    metric_key: str
+    title_ar: str
+    title_en: str
+    category: str
+    unit: str
+    direction: str
+    value: float | None
+    numerator: int | None = None
+    denominator: int | None = None
+    status_color: str
+    green_threshold: float | None = None
+    yellow_threshold: float | None = None
+    display_order: int
+    is_visible: bool
+    filters: dict[str, Any] = {}
+
+
 class ExecutiveDashboardOut(BaseModel):
     filter_options: DashboardFilterOptionsOut
     kpis: DashboardKpisOut
+    dynamic_kpi_cards: list[DynamicKpiCardOut] = []
     monthly_trend: list[DashboardMonthlyPointOut]
     status_breakdown: dict[str, int]
     by_department: list[DashboardDepartmentRowOut]
@@ -714,6 +737,20 @@ def get_executive_dashboard(
         for a, a_yr, a_q, _ in filtered_audits
     ]
 
+    dynamic_cards = [
+        DynamicKpiCardOut(**c)
+        for c in evaluate_dashboard_kpi_cards(
+            db,
+            current_user,
+            factory_id=factory_id,
+            department_id=department_id,
+            year=year,
+            quarter=quarter,
+            include_drafts=effective_include_drafts,
+            only_visible=True,
+        )
+    ]
+
     return ExecutiveDashboardOut(
         filter_options=DashboardFilterOptionsOut(
             years=years_set,
@@ -722,6 +759,7 @@ def get_executive_dashboard(
             departments=[DashboardFilterDeptOut(id=d.id, factory_id=d.factory_id, name=d.name) for d in departments],
         ),
         kpis=kpis,
+        dynamic_kpi_cards=dynamic_cards,
         monthly_trend=monthly_trend,
         status_breakdown=status_breakdown,
         by_department=by_department,
@@ -738,8 +776,58 @@ def print_management_review_a4(
     current_user: AuthenticatedUser = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
 ):
-    """Official ISO 9001 Clause 9.3 A4 Management Review Pack with logo and enterprise styling."""
+    """Official ISO 9001 Clause 9.3 A4 Management Review Pack with dynamic KPI cards from Metric Registry."""
     pack = get_management_review(include_drafts=include_drafts, current_user=current_user, db=db)
+    dyn_cards = evaluate_dashboard_kpi_cards(
+        db,
+        current_user,
+        include_drafts=include_drafts,
+        only_visible=True,
+    )
+
+    def _fmt_card_val(card: dict[str, Any]) -> str:
+        v = card["value"]
+        if v is None:
+            return '<span class="muted-na">—</span>'
+        unit = card["unit"]
+        if unit == "percent":
+            return f'<bdi dir="ltr" class="bidi-ltr"><strong>{v}%</strong></bdi>'
+        if unit == "days":
+            return f'<bdi dir="ltr" class="bidi-ltr"><strong>{v}</strong></bdi> يوم'
+        return f'<bdi dir="ltr" class="bidi-ltr"><strong>{v}</strong></bdi>'
+
+    def _fmt_card_target(card: dict[str, Any]) -> str:
+        gt = card.get("green_threshold")
+        if gt is None:
+            return '<span class="muted-na">—</span>'
+        gt_str = str(int(gt)) if float(gt).is_integer() else str(gt)
+        op = "≥" if card["direction"] == "HIGHER_IS_BETTER" else "≤"
+        suf = "%" if card["unit"] == "percent" else (" يوم" if card["unit"] == "days" else "")
+        return f'<bdi dir="ltr" class="bidi-ltr">{op} {gt_str}{suf}</bdi>'
+
+    _status_ar = {
+        "green": "ضمن الهدف",
+        "yellow": "يحتاج متابعة",
+        "red": "دون الهدف",
+        "neutral": "لا توجد بيانات",
+    }
+
+    def _fmt_card_detail(card: dict[str, Any]) -> str:
+        num = card.get("numerator")
+        denom = card.get("denominator")
+        if num is not None and denom is not None:
+            return f'<bdi dir="ltr" class="bidi-ltr">{num} / {denom}</bdi>'
+        return '<span class="muted-na">—</span>'
+
+    dyn_rows = "".join(
+        f'<tr><td><strong>{esc(c["title_ar"])}</strong></td>'
+        f'<td>{_fmt_card_val(c)}</td>'
+        f'<td>{_fmt_card_target(c)}</td>'
+        f'<td>{_fmt_card_detail(c)}</td>'
+        f'<td><span class="kpi-pill-{esc(c["status_color"])}">{esc(_status_ar.get(c["status_color"], "—"))}</span></td></tr>'
+        for c in dyn_cards
+    ) or "<tr><td colspan='5'>لا توجد مؤشرات مفعّلة</td></tr>"
+
     fac_rows = "".join(
         f'<tr><td><bdi dir="ltr" class="bidi-ltr"><code>{esc(f.factory_code)}</code></bdi></td><td><strong>{esc(f.factory_name)}</strong></td>'
         f"<td>{f.total_audits}</td><td>{f.closed_audits}</td><td>{f.open_capas}</td><td>{f.closed_capas}</td></tr>"
@@ -758,12 +846,17 @@ def print_management_review_a4(
       <td class="meta-lbl">الدور الوظيفي</td><td><bdi dir="ltr" class="bidi-ltr">{esc(current_user.role_key)}</bdi></td>
     </tr>
   </table>
-  <h2>1. المؤشرات التنفيذية المجمّعة (KPIs)</h2>
+  <h2>1. مؤشرات الأداء الديناميكية المخصّصة (Dynamic KPI Cards)</h2>
+  <table class="data-tbl">
+    <thead><tr><th>المؤشر</th><th>القيمة الفعلية</th><th>الهدف</th><th>التفصيل</th><th>التقييم</th></tr></thead>
+    <tbody>{dyn_rows}</tbody>
+  </table>
+  <h2>2. الملخص التنفيذي العام (Executive Summary)</h2>
   <table class="data-tbl">
     <thead><tr><th>إجمالي الخطط</th><th>المعتمدة</th><th>المراجعات</th><th>المغلقة</th><th>نسبة إنجاز المراجعات</th><th>CAPA مفتوحة</th><th>CAPA مغلقة</th><th>نسبة إغلاق CAPA</th></tr></thead>
     <tbody><tr><td>{pack.kpis.total_plans}</td><td>{pack.kpis.approved_plans}</td><td>{pack.kpis.total_audits}</td><td>{pack.kpis.closed_audits}</td><td>{_fmt_print_pct(pack.kpis.audit_completion_pct)}</td><td>{pack.kpis.open_capas}</td><td>{pack.kpis.closed_capas}</td><td>{_fmt_print_pct(pack.kpis.capa_closure_pct)}</td></tr></tbody>
   </table>
-  <h2>2. التفصيل حسب المصنع / الموقع</h2>
+  <h2>3. التفصيل حسب المصنع / الموقع</h2>
   <table class="data-tbl">
     <thead><tr><th>الكود</th><th>المصنع</th><th>إجمالي المراجعات</th><th>المغلقة</th><th>CAPA مفتوحة</th><th>CAPA مغلقة</th></tr></thead>
     <tbody>{fac_rows}</tbody>

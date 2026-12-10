@@ -6,7 +6,7 @@
   <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
   <link rel="stylesheet" href="/assets/fonts/fonts_inlined.css" />
   <link rel="stylesheet" href="/assets/vendor/fontawesome.all.min.css" />
-  <link rel="stylesheet" href="/portal/styles.css?v=20261210d" />
+  <link rel="stylesheet" href="/portal/styles.css?v=20261210f" />
 </head>
 <body>
   <!-- Login View -->
@@ -117,7 +117,10 @@
 
       <!-- Executive Dashboard Panel -->
       <div id="panel-dashboard" class="card">
-        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="org-summary-bar">
+          <div class="org-summary-title">ملخص المؤسسة العام (بدون فلاتر)</div>
+          <div class="kpi-strip-compact" id="kpi-grid"></div>
+        </div>
 
         <div class="section-head">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -125,6 +128,7 @@
             <span id="dash-draft-badge" class="badge badge-neutral hidden"></span>
           </div>
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sec btn-sm hidden" id="dash-customize-kpis-btn"><i class="fa-solid fa-sliders"></i> ⚙️ تخصيص المؤشرات</button>
             <button type="button" class="btn btn-sec btn-sm" id="dash-reset-filters"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط الفلاتر</button>
             <button type="button" class="btn btn-sm" id="dash-print-btn"><i class="fa-solid fa-print"></i> طباعة اللوحة</button>
           </div>
@@ -163,9 +167,9 @@
             </select>
           </div>
           <div class="filter-toggle-wrap">
-            <label for="dash-filter-include-drafts" class="filter-check-label">
+            <label for="dash-filter-include-drafts" class="filter-check-label" title="Include Drafts">
               <input type="checkbox" id="dash-filter-include-drafts" />
-              <span id="lbl-dash-drafts">تضمين المسودات (Include Drafts)</span>
+              <span id="lbl-dash-drafts">تضمين المسودات</span>
             </label>
           </div>
         </div>
@@ -943,7 +947,47 @@
     </div>
   </div>
 
+  <!-- Dynamic KPI Customization Modal (Admin / Quality Manager) -->
+  <div id="kpi-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kpi-config-title">
+    <div class="modal-dialog kpi-config-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="kpi-config-title" class="modal-title">⚙️ تخصيص مؤشرات الأداء (KPI Catalog &amp; Targets)</h3>
+          <p class="modal-subtitle">اختر المؤشرات الظاهرة في الداشبورد وتقرير PDF، رتّبها، وحدّد حدود الألوان (الأخضر والأصفر) أو أضف كارتًا مفلترًا.</p>
+        </div>
+        <button type="button" id="kpi-config-close" class="modal-close-btn" aria-label="إغلاق">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="kpi-config-error" class="msg msg-err hidden" role="alert"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <span class="modal-field-hint">تُطبّق هذه الإعدادات على الداشبورد وتقرير مراجعة الإدارة (PDF) تلقائيًا.</span>
+          <button type="button" id="kpi-add-filtered-btn" class="btn btn-ok btn-sm">+ إضافة كارت مفلتر</button>
+        </div>
+        <div class="table-wrap">
+          <table class="kpi-cfg-table">
+            <thead>
+              <tr>
+                <th class="td-nowrap">إظهار</th>
+                <th class="td-nowrap">الترتيب</th>
+                <th>عنوان الكارت</th>
+                <th class="td-nowrap">حد الأخضر</th>
+                <th class="td-nowrap">حد الأصفر</th>
+                <th class="td-nowrap">فلتر محفوظ</th>
+                <th class="td-nowrap">إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="kpi-config-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="kpi-config-cancel" class="btn btn-sec">إلغاء</button>
+        <button type="button" id="kpi-config-save-btn" class="btn">حفظ الإعدادات</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/assets/vendor/chart.umd.min.js"></script>
-  <script src="/portal/app.js?v=20261210d"></script>
+  <script src="/portal/app.js?v=20261210f"></script>
 </body>
 </html>

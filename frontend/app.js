@@ -893,78 +893,86 @@
       }
     }
 
-    // Render 5 Executive KPI cards (zero-denominator -> neutral "—", BiDi-isolated fractions)
-    const kTitles = I18N[currentLang].dashKpis;
-    const pClosure = fmtPct(k.audit_closure_pct);
-    const pComp = fmtPct(k.compliance_pct);
-    const pCapa = fmtPct(k.capa_closure_pct);
-    const pSig = fmtPct(k.signature_completion_pct);
-    const evalTotal = k.compliant_responses + k.non_compliant_responses;
-    const openManual = k.open_manual_capas ?? 0;
-
-    const capaSubParts = currentLang === "ar"
-      ? [
-          bidiEl("CAPA"), ": ", bidiEl(k.open_capas), " مفتوحة / ", bidiEl(k.closed_capas), " مغلقة",
-          ...(openManual > 0 && k.non_compliant_responses === 0
-            ? [" (", bidiEl(openManual), " يدوية/وقائية)"]
-            : []),
-        ]
-      : [
-          "CAPA: ", bidiEl(k.open_capas), " open / ", bidiEl(k.closed_capas), " closed",
-          ...(openManual > 0 && k.non_compliant_responses === 0
-            ? [` (${openManual} manual/preventive)`]
-            : []),
-        ];
-
-    const cards = [
-      {
-        title: kTitles[0],
-        valParts: [pClosure.isNA ? "—" : pClosure.el],
-        isNA: pClosure.isNA,
-        subParts: [fmtFraction(k.closed_audits, k.total_audits)],
-      },
-      {
-        title: kTitles[1],
-        valParts: [pComp.isNA ? "—" : pComp.el],
-        isNA: pComp.isNA,
-        subParts: evalTotal > 0 ? [fmtFraction(k.compliant_responses, evalTotal)] : [currentLang === "ar" ? "لا توجد بنود مُقيّمة" : "No evaluated items"],
-      },
-      {
-        title: kTitles[2],
-        valParts: [bidiEl(k.non_compliant_responses)],
-        isNA: false,
-        subParts: capaSubParts,
-      },
-      {
-        title: kTitles[3],
-        valParts: [fmtFraction(k.approved_plans, k.total_plans)],
-        isNA: false,
-        subParts: currentLang === "ar"
-          ? ["إغلاق ", bidiEl("CAPA"), ": ", pCapa.isNA ? "—" : pCapa.el]
-          : ["CAPA Closure: ", pCapa.isNA ? "—" : pCapa.el],
-      },
-      {
-        title: kTitles[4],
-        valParts: [pSig.isNA ? "—" : pSig.el],
-        isNA: pSig.isNA,
-        subParts: k.expected_signatures > 0 ? [fmtFraction(k.total_signatures, k.expected_signatures)] : [currentLang === "ar" ? "لا توجد مراجعات نشطة" : "No active audits"],
-      },
-    ];
+    // Render Dynamic KPI Cards from Metric Registry + Saved Filter Cards
     const dGrid = $("dash-kpi-grid");
     dGrid.innerHTML = "";
-    cards.forEach((c) => {
+    const statusLabels = currentLang === "ar"
+      ? { green: "ضمن الهدف", yellow: "متابعة", red: "دون الهدف", neutral: "لا توجد بيانات" }
+      : { green: "On Target", yellow: "Warning", red: "Below Target", neutral: "No Data" };
+    const dynCards = Array.isArray(data.dynamic_kpi_cards) ? data.dynamic_kpi_cards : [];
+    const openManual = k.open_manual_capas ?? 0;
+    const pClosure = fmtPct(k.audit_closure_pct);
+    const pCapa = fmtPct(k.capa_closure_pct);
+    const pSig = fmtPct(k.signature_completion_pct);
+
+    dynCards.forEach((c) => {
+      const color = c.status_color || "neutral";
       const box = document.createElement("div");
-      box.className = "kpi-box";
+      box.className = `kpi-box kpi-status-${color}`;
+
+      const head = document.createElement("div");
+      head.className = "kpi-card-head";
       const l = document.createElement("div");
       l.className = "kpi-label";
-      l.textContent = c.title;
+      l.textContent = currentLang === "ar" ? c.title_ar : c.title_en;
+      const dot = document.createElement("span");
+      dot.className = "kpi-status-dot";
+      dot.textContent = statusLabels[color] || statusLabels.neutral;
+      head.append(l, dot);
+
       const v = document.createElement("div");
-      v.className = "kpi-val" + (c.isNA ? " kpi-val-na" : "");
-      appendParts(v, c.valParts);
+      const isNA = c.value === null || c.value === undefined;
+      v.className = "kpi-val" + (isNA ? " kpi-val-na" : "");
+      if (isNA) {
+        v.textContent = "—";
+      } else if (c.unit === "percent") {
+        v.appendChild(bidiEl(`${c.value}%`));
+      } else if (c.unit === "days") {
+        appendParts(v, [bidiEl(c.value), currentLang === "ar" ? " يوم" : " d"]);
+      } else {
+        v.appendChild(bidiEl(c.value));
+      }
+
       const s = document.createElement("div");
       s.className = "kpi-sub";
-      appendParts(s, c.subParts);
-      box.append(l, v, s);
+      const subParts = [];
+      if (c.numerator !== null && c.numerator !== undefined && c.denominator !== null && c.denominator !== undefined) {
+        subParts.push(fmtFraction(c.numerator, c.denominator));
+      } else if (c.denominator !== null && c.denominator !== undefined && c.denominator > 0) {
+        subParts.push(currentLang === "ar" ? "العينة: " : "n=", bidiEl(c.denominator));
+      }
+      if (c.green_threshold !== null && c.green_threshold !== undefined) {
+        const op = c.direction === "HIGHER_IS_BETTER" ? "≥" : "≤";
+        const suf = c.unit === "percent" ? "%" : c.unit === "days" ? (currentLang === "ar" ? " يوم" : "d") : "";
+        if (subParts.length) subParts.push(" • ");
+        subParts.push(currentLang === "ar" ? "الهدف: " : "Target: ", bidiEl(`${op} ${c.green_threshold}${suf}`));
+      }
+      appendParts(s, subParts.length ? subParts : [currentLang === "ar" ? "لا توجد بيانات كافية" : "No sufficient data"]);
+
+      box.append(head, v, s);
+
+      const fltEntries = Object.entries(c.filters || {}).filter(([, fv]) => fv !== null && fv !== "");
+      if (fltEntries.length) {
+        const chip = document.createElement("div");
+        chip.className = "kpi-filter-chip";
+        const chipTxt = fltEntries
+          .map(([fk, fv]) => {
+            if (fk === "factory_id") {
+              const fObj = (cachedFactories || []).find((x) => String(x.id) === String(fv));
+              return fObj ? `${fObj.code}` : `F#${fv}`;
+            }
+            if (fk === "department_id") {
+              const dObj = (cachedDepartments || []).find((x) => String(x.id) === String(fv));
+              return dObj ? dObj.name : `D#${fv}`;
+            }
+            if (fk === "iso_clause_prefix") return `ISO ${fv}*`;
+            return `${fk}: ${fv}`;
+          })
+          .join(" | ");
+        chip.textContent = (currentLang === "ar" ? "فلتر: " : "Filter: ") + chipTxt;
+        box.appendChild(chip);
+      }
+
       dGrid.appendChild(box);
     });
 
@@ -1303,9 +1311,12 @@
       { text: String(kpis.pending_verification_capas ?? 0), isNA: false },
       { el: topPct.isNA ? null : topPct.el, text: topPct.text, isNA: topPct.isNA },
     ];
+    const canManageKpis = me.role_key === "admin" || me.role_key === "quality_manager";
     if ($("capa-sla-escalate-btn")) {
-      const canEscalate = me.role_key === "admin" || me.role_key === "quality_manager";
-      $("capa-sla-escalate-btn").classList.toggle("hidden", !canEscalate);
+      $("capa-sla-escalate-btn").classList.toggle("hidden", !canManageKpis);
+    }
+    if ($("dash-customize-kpis-btn")) {
+      $("dash-customize-kpis-btn").classList.toggle("hidden", !canManageKpis);
     }
     const grid = $("kpi-grid");
     grid.innerHTML = "";
@@ -3019,6 +3030,216 @@
     $("dash-matrix-search").value = "";
     loadDashboard().catch((err) => showMsg(err.message, true));
   });
+
+  // ---- Dynamic KPI Catalog & Saved Filter Cards Customization Modal ----
+  let kpiCatalogCache = [];
+  let kpiConfigDrafts = [];
+
+  function closeKpiConfigModal() {
+    if ($("kpi-config-modal")) $("kpi-config-modal").classList.add("hidden");
+  }
+
+  function renderKpiConfigRows() {
+    const tb = $("kpi-config-tbody");
+    if (!tb) return;
+    tb.innerHTML = "";
+    const catMap = {};
+    kpiCatalogCache.forEach((m) => { catMap[m.key] = m; });
+
+    kpiConfigDrafts.forEach((cfg, idx) => {
+      const meta = catMap[cfg.metric_key] || { name_ar: cfg.metric_key, name_en: cfg.metric_key, unit: "percent" };
+      const tr = document.createElement("tr");
+
+      // Visible checkbox
+      const tdVis = document.createElement("td");
+      tdVis.className = "td-nowrap";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = !!cfg.is_visible;
+      chk.addEventListener("change", () => { cfg.is_visible = chk.checked; });
+      tdVis.appendChild(chk);
+
+      // Display order
+      const tdOrd = document.createElement("td");
+      tdOrd.className = "td-nowrap";
+      const ordInp = document.createElement("input");
+      ordInp.type = "number";
+      ordInp.min = "1";
+      ordInp.value = String(cfg.display_order ?? (idx + 1));
+      ordInp.addEventListener("input", () => { cfg.display_order = Number(ordInp.value) || (idx + 1); });
+      tdOrd.appendChild(ordInp);
+
+      // Title
+      const tdTitle = document.createElement("td");
+      const titleInp = document.createElement("input");
+      titleInp.type = "text";
+      titleInp.value = cfg.custom_title_ar || meta.name_ar;
+      titleInp.addEventListener("input", () => {
+        const val = titleInp.value.trim();
+        cfg.custom_title_ar = val === meta.name_ar ? "" : val;
+      });
+      tdTitle.appendChild(titleInp);
+
+      // Green threshold
+      const tdGreen = document.createElement("td");
+      const gInp = document.createElement("input");
+      gInp.type = "number";
+      gInp.step = "0.5";
+      gInp.value = cfg.green_threshold ?? "";
+      gInp.addEventListener("input", () => { cfg.green_threshold = gInp.value === "" ? null : Number(gInp.value); });
+      tdGreen.appendChild(gInp);
+
+      // Yellow threshold
+      const tdYellow = document.createElement("td");
+      const yInp = document.createElement("input");
+      yInp.type = "number";
+      yInp.step = "0.5";
+      yInp.value = cfg.yellow_threshold ?? "";
+      yInp.addEventListener("input", () => { cfg.yellow_threshold = yInp.value === "" ? null : Number(yInp.value); });
+      tdYellow.appendChild(yInp);
+
+      // Saved filters summary
+      const tdFlt = document.createElement("td");
+      tdFlt.className = "td-nowrap";
+      const fltKeys = Object.entries(cfg.filters || {}).filter(([, v]) => v !== null && v !== "");
+      tdFlt.textContent = fltKeys.length ? fltKeys.map(([k, v]) => `${k}=${v}`).join(", ") : "عام";
+
+      // Delete (allowed for custom saved-filter cards)
+      const tdAct = document.createElement("td");
+      tdAct.className = "td-nowrap";
+      if (fltKeys.length || kpiConfigDrafts.filter((x) => x.metric_key === cfg.metric_key).length > 1) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-err btn-sm";
+        delBtn.textContent = "حذف";
+        delBtn.addEventListener("click", async () => {
+          try {
+            await apiFetch(`/api/v1/dashboard-kpis/configs/${cfg.id}`, { method: "DELETE" });
+            kpiConfigDrafts = kpiConfigDrafts.filter((x) => x.id !== cfg.id);
+            renderKpiConfigRows();
+            showMsg("تم حذف الكارت المخصص");
+            await loadExecutiveDashboard();
+          } catch (err) {
+            showMsg(err.message, true);
+          }
+        });
+        tdAct.appendChild(delBtn);
+      } else {
+        tdAct.textContent = "أساسي";
+      }
+
+      tr.append(tdVis, tdOrd, tdTitle, tdGreen, tdYellow, tdFlt, tdAct);
+      tb.appendChild(tr);
+    });
+  }
+
+  async function openKpiConfigModal() {
+    const errBox = $("kpi-config-error");
+    if (errBox) errBox.classList.add("hidden");
+    try {
+      const [cat, cfgs] = await Promise.all([
+        (await apiFetch("/api/v1/dashboard-kpis/catalog")).json(),
+        (await apiFetch("/api/v1/dashboard-kpis/configs")).json(),
+      ]);
+      kpiCatalogCache = cat;
+      kpiConfigDrafts = cfgs.map((c) => ({ ...c, filters: { ...(c.filters || {}) } }));
+      renderKpiConfigRows();
+      $("kpi-config-modal").classList.remove("hidden");
+    } catch (err) {
+      showMsg(err.message, true);
+    }
+  }
+
+  if ($("dash-customize-kpis-btn")) {
+    $("dash-customize-kpis-btn").addEventListener("click", () => { openKpiConfigModal(); });
+  }
+  if ($("kpi-config-close")) $("kpi-config-close").addEventListener("click", closeKpiConfigModal);
+  if ($("kpi-config-cancel")) $("kpi-config-cancel").addEventListener("click", closeKpiConfigModal);
+
+  if ($("kpi-config-save-btn")) {
+    $("kpi-config-save-btn").addEventListener("click", async () => {
+      try {
+        const payload = {
+          configs: kpiConfigDrafts.map((c) => ({
+            id: c.id,
+            custom_title_ar: c.custom_title_ar || "",
+            custom_title_en: c.custom_title_en || "",
+            is_visible: !!c.is_visible,
+            display_order: Number(c.display_order) || 1,
+            green_threshold: c.green_threshold,
+            yellow_threshold: c.yellow_threshold,
+          })),
+        };
+        await apiFetch("/api/v1/dashboard-kpis/configs", {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        closeKpiConfigModal();
+        showMsg("تم حفظ إعدادات مؤشرات الأداء بنجاح");
+        await loadExecutiveDashboard();
+      } catch (err) {
+        if ($("kpi-config-error")) {
+          $("kpi-config-error").textContent = err.message;
+          $("kpi-config-error").classList.remove("hidden");
+        }
+      }
+    });
+  }
+
+  if ($("kpi-add-filtered-btn")) {
+    $("kpi-add-filtered-btn").addEventListener("click", async () => {
+      const metricOpts = kpiCatalogCache.map((m) => ({ value: m.key, label: `${m.name_ar} (${m.key})` }));
+      const facOpts = [{ value: "", label: "— حسب الفلتر العام —" }].concat(
+        (cachedFactories || []).map((f) => ({ value: String(f.id), label: `${f.code} - ${f.name}` }))
+      );
+      const deptOpts = [{ value: "", label: "— حسب الفلتر العام —" }].concat(
+        (cachedDepartments || []).map((d) => ({ value: String(d.id), label: d.name }))
+      );
+      const vals = await openFormModal({
+        title: "إضافة كارت مؤشر مفلتر (Saved Filter KPI Card)",
+        subtitle: "اختر مؤشرًا من المكتبة وخصّص له فلترًا وهدفًا مستقلًا ليظهر ككارت ثابت.",
+        fields: [
+          { name: "metric_key", label: "المؤشر من المكتبة", type: "select", options: metricOpts, required: true },
+          { name: "custom_title_ar", label: "عنوان الكارت بالعربية", placeholder: "مثال: تأخير CAPA — مصنع 1", required: true },
+          { name: "factory_id", label: "تثبيت على مصنع (اختياري)", type: "select", options: facOpts },
+          { name: "department_id", label: "تثبيت على إدارة (اختياري)", type: "select", options: deptOpts },
+          { name: "iso_clause_prefix", label: "بادئة بند ISO (اختياري لمؤشرات المطابقة)", placeholder: "مثال: 7.1 أو 8.5" },
+          { name: "green_threshold", label: "حد اللون الأخضر (الهدف)", type: "number", placeholder: "مثال: 0 أو 95" },
+          { name: "yellow_threshold", label: "حد اللون الأصفر (تحذير)", type: "number", placeholder: "مثال: 5 أو 85" },
+        ],
+        submitText: "+ إضافة الكارت",
+        submitClass: "btn btn-ok",
+      });
+      if (!vals) return;
+      const meta = kpiCatalogCache.find((m) => m.key === vals.metric_key);
+      const allowed = new Set((meta && meta.supported_filters) || []);
+      const filters = {};
+      if (vals.factory_id && allowed.has("factory_id")) filters.factory_id = Number(vals.factory_id);
+      if (vals.department_id && allowed.has("department_id")) filters.department_id = Number(vals.department_id);
+      if (vals.iso_clause_prefix && vals.iso_clause_prefix.trim() && allowed.has("iso_clause_prefix")) {
+        filters.iso_clause_prefix = vals.iso_clause_prefix.trim();
+      }
+      try {
+        await apiFetch("/api/v1/dashboard-kpis/configs", {
+          method: "POST",
+          body: JSON.stringify({
+            metric_key: vals.metric_key,
+            custom_title_ar: vals.custom_title_ar.trim(),
+            is_visible: true,
+            display_order: kpiConfigDrafts.length + 1,
+            green_threshold: vals.green_threshold !== "" ? Number(vals.green_threshold) : null,
+            yellow_threshold: vals.yellow_threshold !== "" ? Number(vals.yellow_threshold) : null,
+            filters,
+          }),
+        });
+        showMsg("تمت إضافة الكارت المفلتر بنجاح");
+        await openKpiConfigModal();
+        await loadExecutiveDashboard();
+      } catch (err) {
+        showMsg(err.message, true);
+      }
+    });
+  }
 
   $("dash-print-btn").addEventListener("click", () => { window.print(); });
   $("dash-matrix-search").addEventListener("input", () => { renderDashboardMatrix(); });

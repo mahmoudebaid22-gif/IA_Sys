@@ -6,6 +6,7 @@ from backend.app.api.v1 import (
     auth,
     capa,
     checklists,
+    dashboard_kpis,
     files,
     organizations,
     plans,
@@ -25,4 +26,5 @@ api_v1_router.include_router(capa.router)
 api_v1_router.include_router(qualifications.router)
 api_v1_router.include_router(files.router)
 api_v1_router.include_router(reports.router)
+api_v1_router.include_router(dashboard_kpis.router)
 api_v1_router.include_router(audit_events.router)
