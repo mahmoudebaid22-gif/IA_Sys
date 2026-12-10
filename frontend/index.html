@@ -6,7 +6,7 @@
   <title>منصة المراجعة الداخلية | Enterprise Audit Portal</title>
   <link rel="stylesheet" href="/assets/fonts/fonts_inlined.css" />
   <link rel="stylesheet" href="/assets/vendor/fontawesome.all.min.css" />
-  <link rel="stylesheet" href="/portal/styles.css?v=20261210b" />
+  <link rel="stylesheet" href="/portal/styles.css?v=20261210c" />
 </head>
 <body>
   <!-- Login View -->
@@ -233,12 +233,26 @@
         </div>
 
         <div id="mpanel-factories">
-          <form id="master-create-factory-form" class="form-row">
-            <input id="m-fac-code" type="text" placeholder="كود المصنع (FAC-02)" required />
-            <input id="m-fac-name" type="text" placeholder="اسم المصنع بالعربية" required />
-            <input id="m-fac-name-en" type="text" placeholder="الاسم بالإنجليزية (اختياري)" />
-            <input id="m-fac-notes" type="text" placeholder="ملاحظات" />
-            <button type="submit" class="btn">+ إضافة مصنع</button>
+          <form id="master-create-factory-form" class="form-grid">
+            <div class="field-group">
+              <label for="m-fac-code">كود المصنع <span class="req-star">*</span></label>
+              <input id="m-fac-code" type="text" placeholder="مثال: FAC-02" required />
+            </div>
+            <div class="field-group">
+              <label for="m-fac-name">اسم المصنع بالعربية <span class="req-star">*</span></label>
+              <input id="m-fac-name" type="text" placeholder="اسم المصنع" required />
+            </div>
+            <div class="field-group">
+              <label for="m-fac-name-en">الاسم بالإنجليزية (اختياري)</label>
+              <input id="m-fac-name-en" type="text" placeholder="Plant Name (EN)" />
+            </div>
+            <div class="field-group">
+              <label for="m-fac-notes">ملاحظات</label>
+              <input id="m-fac-notes" type="text" placeholder="ملاحظات إضافية" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn">+ إضافة مصنع</button>
+            </div>
           </form>
           <div class="table-wrap">
             <table>
@@ -251,15 +265,32 @@
         </div>
 
         <div id="mpanel-departments" class="hidden">
-          <form id="master-create-dept-form" class="form-row">
-            <select id="m-dept-factory" required></select>
-            <input id="m-dept-name" type="text" placeholder="اسم الإدارة" required />
-            <input id="m-dept-manager" type="text" placeholder="مدير الإدارة" />
-            <input id="m-dept-email" type="email" placeholder="البريد الإلكتروني" />
-            <button type="submit" class="btn">+ إضافة إدارة</button>
+          <form id="master-create-dept-form" class="form-grid">
+            <div class="field-group">
+              <label for="m-dept-factory">المصنع / الموقع <span class="req-star">*</span></label>
+              <select id="m-dept-factory" required></select>
+            </div>
+            <div class="field-group">
+              <label for="m-dept-name">اسم الإدارة <span class="req-star">*</span></label>
+              <input id="m-dept-name" type="text" placeholder="مثال: الإنتاج" required />
+            </div>
+            <div class="field-group">
+              <label for="m-dept-manager">مدير الإدارة</label>
+              <input id="m-dept-manager" type="text" placeholder="اسم مدير الإدارة" />
+            </div>
+            <div class="field-group">
+              <label for="m-dept-email">البريد الإلكتروني</label>
+              <input id="m-dept-email" type="email" placeholder="manager@company.com" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn">+ إضافة إدارة</button>
+            </div>
           </form>
-          <div class="form-row">
-            <select id="m-dept-filter-fac"></select>
+          <div class="form-grid-compact">
+            <div class="field-group" style="min-width:220px;">
+              <label for="m-dept-filter-fac">تصفية الجدول حسب المصنع</label>
+              <select id="m-dept-filter-fac"></select>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -272,18 +303,44 @@
         </div>
 
         <div id="mpanel-documents" class="hidden">
-          <form id="master-create-doc-form" class="form-row">
-            <select id="m-doc-factory" required></select>
-            <select id="m-doc-dept" required></select>
-            <input id="m-doc-code" type="text" placeholder="كود الوثيقة (SOP-PRD-01)" required />
-            <input id="m-doc-title" type="text" placeholder="عنوان الوثيقة / الإجراء" required />
-            <input id="m-doc-issue" type="text" value="1" placeholder="الإصدار" style="max-width:90px;" />
-            <input id="m-doc-rev" type="text" value="0" placeholder="التعديل" style="max-width:90px;" />
-            <button type="submit" class="btn">+ إضافة وثيقة</button>
+          <form id="master-create-doc-form" class="form-grid">
+            <div class="field-group">
+              <label for="m-doc-factory">المصنع / الموقع <span class="req-star">*</span></label>
+              <select id="m-doc-factory" required></select>
+            </div>
+            <div class="field-group">
+              <label for="m-doc-dept">الإدارة <span class="req-star">*</span></label>
+              <select id="m-doc-dept" required></select>
+            </div>
+            <div class="field-group">
+              <label for="m-doc-code">كود الوثيقة <span class="req-star">*</span></label>
+              <input id="m-doc-code" type="text" placeholder="مثال: SOP-PRD-01" required />
+            </div>
+            <div class="field-group">
+              <label for="m-doc-title">عنوان الوثيقة / الإجراء <span class="req-star">*</span></label>
+              <input id="m-doc-title" type="text" placeholder="عنوان الإجراء المرجعي" required />
+            </div>
+            <div class="field-group field-group-compact">
+              <label for="m-doc-issue">رقم الإصدار</label>
+              <input id="m-doc-issue" type="text" value="1" placeholder="1" />
+            </div>
+            <div class="field-group field-group-compact">
+              <label for="m-doc-rev">رقم التعديل</label>
+              <input id="m-doc-rev" type="text" value="0" placeholder="0" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn">+ إضافة وثيقة</button>
+            </div>
           </form>
-          <div class="form-row">
-            <select id="m-doc-filter-fac"></select>
-            <select id="m-doc-filter-dept"></select>
+          <div class="form-grid-compact">
+            <div class="field-group" style="min-width:210px;">
+              <label for="m-doc-filter-fac">تصفية حسب المصنع</label>
+              <select id="m-doc-filter-fac"></select>
+            </div>
+            <div class="field-group" style="min-width:210px;">
+              <label for="m-doc-filter-dept">تصفية حسب الإدارة</label>
+              <select id="m-doc-filter-dept"></select>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -299,12 +356,26 @@
       <!-- Audits Panel -->
       <div id="panel-audits" class="card hidden">
         <div class="section-head"><h3 id="hdr-audits">قائمة المراجعات والتنفيذ الميداني</h3></div>
-        <form id="create-audit-form" class="form-row">
-          <select id="audit-factory" required></select>
-          <select id="audit-dept" required></select>
-          <input id="audit-num" type="text" placeholder="رقم المراجعة (IA-01)" required />
-          <input id="audit-notes" type="text" placeholder="ملخص المراجعة" />
-          <button type="submit" class="btn">+ إنشاء مراجعة</button>
+        <form id="create-audit-form" class="form-grid">
+          <div class="field-group">
+            <label for="audit-factory">المصنع / الموقع <span class="req-star">*</span></label>
+            <select id="audit-factory" required></select>
+          </div>
+          <div class="field-group">
+            <label for="audit-dept">الإدارة <span class="req-star">*</span></label>
+            <select id="audit-dept" required></select>
+          </div>
+          <div class="field-group">
+            <label for="audit-num">رقم المراجعة <span class="req-star">*</span></label>
+            <input id="audit-num" type="text" placeholder="مثال: IA-01" required />
+          </div>
+          <div class="field-group">
+            <label for="audit-notes">ملخص المراجعة</label>
+            <input id="audit-notes" type="text" placeholder="وصف مختصر لنطاق المراجعة" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ إنشاء مراجعة</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -328,9 +399,14 @@
           </div>
           <div id="exec-ws-meta" style="font-size:13px;color:var(--muted);margin-bottom:10px;"></div>
 
-          <form id="exec-draft-form" class="form-row">
-            <input id="exec-summary-notes" type="text" placeholder="ملخص وملاحظات المراجعة..." style="flex:1;min-width:260px;" />
-            <button type="submit" class="btn btn-sec btn-sm" id="exec-save-draft-btn">حفظ المسودة</button>
+          <form id="exec-draft-form" class="form-grid-compact">
+            <div class="field-group" style="flex:1;min-width:260px;">
+              <label for="exec-summary-notes">ملخص وملاحظات المراجعة</label>
+              <input id="exec-summary-notes" type="text" placeholder="اكتب ملخص ونتائج المراجعة..." />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-sec btn-sm" id="exec-save-draft-btn">حفظ المسودة</button>
+            </div>
           </form>
 
           <div class="section-head" style="margin-top:14px;">
@@ -348,14 +424,17 @@
 
           <div class="section-head" style="margin-top:16px;">
             <h4>2. لوحة التوقيعات الرقمية الـ 3 والاعتماد (SHA-256)</h4>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <select id="exec-sig-form-code" style="min-width:130px;">
-                <option value="IMP-IA-F04">IMP-IA-F04 (التقرير)</option>
-                <option value="IMP-IA-F03">IMP-IA-F03 (قائمة الفحص)</option>
-                <option value="IMP-IA-F02">IMP-IA-F02 (الإخطار)</option>
-              </select>
-              <button type="button" class="btn btn-ok btn-sm" id="exec-close-audit-btn">إغلاق المراجعة (CLOSE)</button>
-              <button type="button" class="btn btn-warn btn-sm hidden" id="exec-reopen-audit-btn">إعادة فتح المراجعة</button>
+            <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+              <div class="field-group" style="min-width:170px;">
+                <label for="exec-sig-form-code">نموذج التوقيع</label>
+                <select id="exec-sig-form-code">
+                  <option value="IMP-IA-F04">IMP-IA-F04 (التقرير)</option>
+                  <option value="IMP-IA-F03">IMP-IA-F03 (قائمة الفحص)</option>
+                  <option value="IMP-IA-F02">IMP-IA-F02 (الإخطار)</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-ok btn-sm" id="exec-close-audit-btn" style="height:36px;">إغلاق المراجعة (CLOSE)</button>
+              <button type="button" class="btn btn-warn btn-sm hidden" id="exec-reopen-audit-btn" style="height:36px;">إعادة فتح المراجعة</button>
             </div>
           </div>
           <div class="sig-grid" id="exec-signatures-grid"></div>
@@ -399,16 +478,27 @@
       <!-- Plans Panel -->
       <div id="panel-plans" class="card hidden">
         <div class="section-head"><h3 id="hdr-plans">خطط التوزيع الربعية</h3></div>
-        <form id="create-plan-form" class="form-row">
-          <select id="plan-factory" required></select>
-          <input id="plan-year" type="number" value="2026" min="2020" max="2100" required />
-          <select id="plan-quarter" required>
-            <option value="Q1">Q1</option>
-            <option value="Q2">Q2</option>
-            <option value="Q3" selected>Q3</option>
-            <option value="Q4">Q4</option>
-          </select>
-          <button type="submit" class="btn">+ إنشاء خطة</button>
+        <form id="create-plan-form" class="form-grid">
+          <div class="field-group">
+            <label for="plan-factory">المصنع / الموقع <span class="req-star">*</span></label>
+            <select id="plan-factory" required></select>
+          </div>
+          <div class="field-group">
+            <label for="plan-year">السنة <span class="req-star">*</span></label>
+            <input id="plan-year" type="number" value="2026" min="2020" max="2100" required />
+          </div>
+          <div class="field-group">
+            <label for="plan-quarter">الربع السنوي <span class="req-star">*</span></label>
+            <select id="plan-quarter" required>
+              <option value="Q1">Q1</option>
+              <option value="Q2">Q2</option>
+              <option value="Q3" selected>Q3</option>
+              <option value="Q4">Q4</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ إنشاء خطة</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -424,14 +514,34 @@
             <h4 id="plan-items-title">صفوف خطة التوزيع التفصيلية (Audit Schedule)</h4>
             <button type="button" class="btn btn-sec btn-sm" id="plan-items-close-btn">إخفاء الصفوف</button>
           </div>
-          <form id="create-plan-item-form" class="form-row">
-            <select id="pi-dept" required></select>
-            <input id="pi-auditor" type="text" placeholder="اسم المراجع الداخلي" required />
-            <input id="pi-auditor-dept" type="text" placeholder="إدارة المراجع" />
-            <input id="pi-audit-num" type="text" placeholder="رقم المراجعة (1/2026)" required />
-            <input id="pi-planned-date" type="date" required />
-            <input id="pi-notes" type="text" placeholder="ملاحظات" />
-            <button type="submit" class="btn">+ إضافة صف للخطة</button>
+          <form id="create-plan-item-form" class="form-grid">
+            <div class="field-group">
+              <label for="pi-dept">الإدارة <span class="req-star">*</span></label>
+              <select id="pi-dept" required></select>
+            </div>
+            <div class="field-group">
+              <label for="pi-auditor">اسم المراجع الداخلي <span class="req-star">*</span></label>
+              <input id="pi-auditor" type="text" placeholder="اسم المراجع" required />
+            </div>
+            <div class="field-group">
+              <label for="pi-auditor-dept">إدارة المراجع</label>
+              <input id="pi-auditor-dept" type="text" placeholder="الإدارة التابع لها المراجع" />
+            </div>
+            <div class="field-group">
+              <label for="pi-audit-num">رقم المراجعة <span class="req-star">*</span></label>
+              <input id="pi-audit-num" type="text" placeholder="مثال: 1/2026" required />
+            </div>
+            <div class="field-group">
+              <label for="pi-planned-date">التاريخ المخطط <span class="req-star">*</span></label>
+              <input id="pi-planned-date" type="date" required />
+            </div>
+            <div class="field-group">
+              <label for="pi-notes">ملاحظات</label>
+              <input id="pi-notes" type="text" placeholder="ملاحظات إضافية" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn">+ إضافة صف للخطة</button>
+            </div>
           </form>
           <div class="table-wrap">
             <table>
@@ -450,18 +560,41 @@
           <h3 id="hdr-capa">سجل الإجراءات التصحيحية (CAPA & VoE)</h3>
           <button type="button" class="btn btn-warn btn-sm hidden" id="capa-sla-escalate-btn">فحص تأخر التحقق (SLA)</button>
         </div>
-        <form id="create-capa-form" class="form-row">
-          <select id="capa-audit-id" required></select>
-          <input id="capa-num" type="text" placeholder="رقم الإجراء (CAPA-01)" required />
-          <input id="capa-desc" type="text" placeholder="وصف حالة عدم المطابقة" required />
-          <input id="capa-responsible" type="text" placeholder="المسؤول عن التنفيذ (نص)" />
-          <select id="capa-owner-user-id" title="المسؤول الفعلي لفصل المهام"></select>
-          <select id="capa-initial-status" title="الحالة المبدئية">
-            <option value="OPEN">مفتوح (OPEN)</option>
-            <option value="DRAFT">مسودة (DRAFT)</option>
-          </select>
-          <input id="capa-due-date" type="date" />
-          <button type="submit" class="btn">+ تسجيل CAPA</button>
+        <form id="create-capa-form" class="form-grid">
+          <div class="field-group">
+            <label for="capa-audit-id">المراجعة المرتبطة <span class="req-star">*</span></label>
+            <select id="capa-audit-id" required></select>
+          </div>
+          <div class="field-group">
+            <label for="capa-num">رقم الإجراء <span class="req-star">*</span></label>
+            <input id="capa-num" type="text" placeholder="مثال: CAPA-01" required />
+          </div>
+          <div class="field-group field-group-wide">
+            <label for="capa-desc">وصف حالة عدم المطابقة <span class="req-star">*</span></label>
+            <input id="capa-desc" type="text" placeholder="اشرح حالة عدم المطابقة بإيجاز" required />
+          </div>
+          <div class="field-group">
+            <label for="capa-responsible">المسؤول عن التنفيذ (نص)</label>
+            <input id="capa-responsible" type="text" placeholder="اسم المسؤول" />
+          </div>
+          <div class="field-group">
+            <label for="capa-owner-user-id">المسؤول الفعلي (لفصل المهام)</label>
+            <select id="capa-owner-user-id" title="المسؤول الفعلي لفصل المهام"></select>
+          </div>
+          <div class="field-group">
+            <label for="capa-initial-status">الحالة المبدئية</label>
+            <select id="capa-initial-status" title="الحالة المبدئية">
+              <option value="OPEN">مفتوح (OPEN)</option>
+              <option value="DRAFT">مسودة (DRAFT)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="capa-due-date">تاريخ الاستحقاق</label>
+            <input id="capa-due-date" type="date" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ تسجيل CAPA</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -494,16 +627,42 @@
           <h3 id="hdr-qualifications">وحدة تأهيل المراجعين الداخليين والشهادات (ISO 19011)</h3>
         </div>
         <div id="qual-alerts-box" class="msg msg-err hidden"></div>
-        <form id="create-auditor-form" class="form-row">
-          <select id="aud-factory"></select>
-          <input id="aud-name" type="text" placeholder="اسم المراجع بالكامل" required />
-          <input id="aud-code" type="text" placeholder="كود الموظف (EMP-01)" />
-          <input id="aud-job" type="text" placeholder="الوظيفة" />
-          <input id="aud-dept" type="text" placeholder="الإدارة" />
-          <input id="aud-role" type="text" value="عضو" placeholder="الدور بالفريق" />
-          <input id="aud-degree" type="text" placeholder="المؤهل (Lead Auditor ISO 9001)" />
-          <input id="aud-status" type="text" value="مؤهل" placeholder="حالة التأهيل" />
-          <button type="submit" class="btn">+ إضافة مراجع</button>
+        <form id="create-auditor-form" class="form-grid">
+          <div class="field-group">
+            <label for="aud-factory">المصنع / الموقع</label>
+            <select id="aud-factory"></select>
+          </div>
+          <div class="field-group">
+            <label for="aud-name">اسم المراجع بالكامل <span class="req-star">*</span></label>
+            <input id="aud-name" type="text" placeholder="الاسم الكامل" required />
+          </div>
+          <div class="field-group">
+            <label for="aud-code">كود الموظف</label>
+            <input id="aud-code" type="text" placeholder="مثال: EMP-01" />
+          </div>
+          <div class="field-group">
+            <label for="aud-job">الوظيفة</label>
+            <input id="aud-job" type="text" placeholder="المسمى الوظيفي" />
+          </div>
+          <div class="field-group">
+            <label for="aud-dept">الإدارة</label>
+            <input id="aud-dept" type="text" placeholder="اسم الإدارة" />
+          </div>
+          <div class="field-group">
+            <label for="aud-role">الدور بالفريق</label>
+            <input id="aud-role" type="text" value="عضو" placeholder="عضو / رئيس فريق" />
+          </div>
+          <div class="field-group">
+            <label for="aud-degree">المؤهل التدريبي</label>
+            <input id="aud-degree" type="text" placeholder="مثال: Lead Auditor ISO 9001" />
+          </div>
+          <div class="field-group">
+            <label for="aud-status">حالة التأهيل</label>
+            <input id="aud-status" type="text" value="مؤهل" placeholder="مؤهل / تحت التدريب" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ إضافة مراجع</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -519,13 +678,30 @@
             <h4 id="auditor-certs-title">شهادات المراجع</h4>
             <button type="button" class="btn btn-sec btn-sm" id="auditor-certs-close-btn">إغلاق الشهادات</button>
           </div>
-          <form id="create-cert-form" class="form-row">
-            <input id="cert-title" type="text" placeholder="اسم الشهادة (ISO 9001 Lead Auditor)" required />
-            <input id="cert-issuer" type="text" placeholder="الجهة المانحة (IRCA / SGS)" />
-            <input id="cert-issue" type="date" />
-            <input id="cert-expiry" type="date" />
-            <input id="cert-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" />
-            <button type="submit" class="btn btn-ok">+ إضافة / رفع شهادة</button>
+          <form id="create-cert-form" class="form-grid">
+            <div class="field-group">
+              <label for="cert-title">اسم الشهادة <span class="req-star">*</span></label>
+              <input id="cert-title" type="text" placeholder="مثال: ISO 9001 Lead Auditor" required />
+            </div>
+            <div class="field-group">
+              <label for="cert-issuer">الجهة المانحة</label>
+              <input id="cert-issuer" type="text" placeholder="مثال: IRCA / SGS" />
+            </div>
+            <div class="field-group">
+              <label for="cert-issue">تاريخ الإصدار</label>
+              <input id="cert-issue" type="date" />
+            </div>
+            <div class="field-group">
+              <label for="cert-expiry">تاريخ الانتهاء</label>
+              <input id="cert-expiry" type="date" />
+            </div>
+            <div class="field-group">
+              <label for="cert-file">ملف الشهادة (PDF / صورة)</label>
+              <input id="cert-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-ok">+ إضافة / رفع شهادة</button>
+            </div>
           </form>
           <div class="table-wrap">
             <table>
@@ -541,16 +717,33 @@
       <!-- Evidence Files Panel -->
       <div id="panel-files" class="card hidden">
         <div class="section-head"><h3 id="hdr-files">مرفقات وأدلة المراجعات (PNG / JPG / WEBP / PDF)</h3></div>
-        <form id="upload-file-form" class="form-row">
-          <select id="file-entity-type" required>
-            <option value="audit">مراجعة داخلية (Audit)</option>
-            <option value="capa">إجراء تصحيحي (CAPA)</option>
-          </select>
-          <select id="file-entity-id" required></select>
-          <select id="file-factory" required></select>
-          <select id="file-dept"></select>
-          <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" required />
-          <button type="submit" class="btn btn-ok">رفع مرفق آمن</button>
+        <form id="upload-file-form" class="form-grid">
+          <div class="field-group">
+            <label for="file-entity-type">نوع السجل <span class="req-star">*</span></label>
+            <select id="file-entity-type" required>
+              <option value="audit">مراجعة داخلية (Audit)</option>
+              <option value="capa">إجراء تصحيحي (CAPA)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="file-entity-id">السجل المرتبط <span class="req-star">*</span></label>
+            <select id="file-entity-id" required></select>
+          </div>
+          <div class="field-group">
+            <label for="file-factory">المصنع / الموقع <span class="req-star">*</span></label>
+            <select id="file-factory" required></select>
+          </div>
+          <div class="field-group">
+            <label for="file-dept">الإدارة</label>
+            <select id="file-dept"></select>
+          </div>
+          <div class="field-group">
+            <label for="file-input">ملف الدليل / المرفق <span class="req-star">*</span></label>
+            <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" required />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-ok">رفع مرفق آمن</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -565,25 +758,59 @@
       <!-- Checklists Panel -->
       <div id="panel-checklists" class="card hidden">
         <div class="section-head"><h3 id="hdr-checklists">قوالب وبنود قوائم الفحص (ISO 9001 Checklist)</h3></div>
-        <form id="create-template-form" class="form-row">
-          <select id="tpl-factory" required></select>
-          <select id="tpl-dept" required></select>
-          <input id="tpl-title" type="text" placeholder="عنوان القائمة (مثلاً: ISO 9001 الإنتاج)" required />
-          <input id="tpl-clause" type="text" placeholder="البند (7.1.5)" required />
-          <input id="tpl-question" type="text" placeholder="سؤال الفحص الميداني" required />
-          <button type="submit" class="btn">+ إنشاء قالب بند</button>
+        <form id="create-template-form" class="form-grid">
+          <div class="field-group">
+            <label for="tpl-factory">المصنع / الموقع <span class="req-star">*</span></label>
+            <select id="tpl-factory" required></select>
+          </div>
+          <div class="field-group">
+            <label for="tpl-dept">الإدارة <span class="req-star">*</span></label>
+            <select id="tpl-dept" required></select>
+          </div>
+          <div class="field-group">
+            <label for="tpl-title">عنوان القائمة <span class="req-star">*</span></label>
+            <input id="tpl-title" type="text" placeholder="مثال: ISO 9001 الإنتاج" required />
+          </div>
+          <div class="field-group">
+            <label for="tpl-clause">رقم البند <span class="req-star">*</span></label>
+            <input id="tpl-clause" type="text" placeholder="مثال: 7.1.5" required />
+          </div>
+          <div class="field-group field-group-wide">
+            <label for="tpl-question">سؤال الفحص الميداني <span class="req-star">*</span></label>
+            <input id="tpl-question" type="text" placeholder="اكتب سؤال الفحص المطلوب التحقق منه" required />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ إنشاء قالب بند</button>
+          </div>
         </form>
-        <form id="save-response-form" class="form-row">
-          <select id="resp-audit-id" required></select>
-          <select id="resp-item-id" required></select>
-          <select id="resp-result" required>
-            <option value="COMPLIANT">COMPLIANT (مطابق)</option>
-            <option value="NON_COMPLIANT">NON_COMPLIANT (غير مطابق)</option>
-            <option value="NOT_APPLICABLE">NOT_APPLICABLE (لا ينطبق)</option>
-          </select>
-          <input id="resp-evidence" type="text" placeholder="الدليل / الملاحظة" />
-          <input id="resp-action" type="text" placeholder="رقم الإجراء (إلزامي لغير المطابق)" />
-          <button type="submit" class="btn btn-ok">حفظ نتيجة البند</button>
+        <form id="save-response-form" class="form-grid">
+          <div class="field-group">
+            <label for="resp-audit-id">المراجعة <span class="req-star">*</span></label>
+            <select id="resp-audit-id" required></select>
+          </div>
+          <div class="field-group">
+            <label for="resp-item-id">بند الفحص <span class="req-star">*</span></label>
+            <select id="resp-item-id" required></select>
+          </div>
+          <div class="field-group">
+            <label for="resp-result">نتيجة الفحص <span class="req-star">*</span></label>
+            <select id="resp-result" required>
+              <option value="COMPLIANT">COMPLIANT (مطابق)</option>
+              <option value="NON_COMPLIANT">NON_COMPLIANT (غير مطابق)</option>
+              <option value="NOT_APPLICABLE">NOT_APPLICABLE (لا ينطبق)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="resp-evidence">الدليل / الملاحظة</label>
+            <input id="resp-evidence" type="text" placeholder="وصف الدليل أو الملاحظة" />
+          </div>
+          <div class="field-group">
+            <label for="resp-action">رقم الإجراء (إلزامي لغير المطابق)</label>
+            <input id="resp-action" type="text" placeholder="مثال: CAPA-01" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-ok">حفظ نتيجة البند</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -598,26 +825,52 @@
       <!-- Users Panel -->
       <div id="panel-users" class="card hidden">
         <div class="section-head"><h3 id="hdr-users">إدارة المستخدمين والأدوار والنطاق</h3></div>
-        <form id="create-user-form" class="form-row">
-          <input id="u-username" type="text" placeholder="اسم المستخدم" required />
-          <input id="u-display" type="text" placeholder="الاسم المعروض" required />
-          <input id="u-email" type="email" placeholder="البريد الإلكتروني" />
-          <select id="u-role" required>
-            <option value="auditee">auditee</option>
-            <option value="auditor">auditor</option>
-            <option value="quality_manager">quality_manager</option>
-            <option value="viewer">viewer</option>
-            <option value="admin">admin</option>
-          </select>
-          <select id="u-scope-mode" required>
-            <option value="factory_dept">factory_dept</option>
-            <option value="factories">factories</option>
-            <option value="all">all</option>
-          </select>
-          <select id="u-factory"></select>
-          <select id="u-dept"></select>
-          <input id="u-password" type="password" placeholder="كلمة مرور (8+ أحرف)" minlength="8" required />
-          <button type="submit" class="btn">+ إضافة مستخدم</button>
+        <form id="create-user-form" class="form-grid">
+          <div class="field-group">
+            <label for="u-username">اسم المستخدم <span class="req-star">*</span></label>
+            <input id="u-username" type="text" placeholder="مثال: ahmed_qa" required />
+          </div>
+          <div class="field-group">
+            <label for="u-display">الاسم المعروض <span class="req-star">*</span></label>
+            <input id="u-display" type="text" placeholder="الاسم الكامل" required />
+          </div>
+          <div class="field-group">
+            <label for="u-email">البريد الإلكتروني</label>
+            <input id="u-email" type="email" placeholder="name@company.com" />
+          </div>
+          <div class="field-group">
+            <label for="u-role">الدور الوظيفي <span class="req-star">*</span></label>
+            <select id="u-role" required>
+              <option value="auditee">auditee</option>
+              <option value="auditor">auditor</option>
+              <option value="quality_manager">quality_manager</option>
+              <option value="viewer">viewer</option>
+              <option value="admin">admin</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="u-scope-mode">نطاق الصلاحية <span class="req-star">*</span></label>
+            <select id="u-scope-mode" required>
+              <option value="factory_dept">factory_dept</option>
+              <option value="factories">factories</option>
+              <option value="all">all</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="u-factory">المصنع / الموقع</label>
+            <select id="u-factory"></select>
+          </div>
+          <div class="field-group">
+            <label for="u-dept">الإدارة</label>
+            <select id="u-dept"></select>
+          </div>
+          <div class="field-group">
+            <label for="u-password">كلمة المرور (8+ أحرف) <span class="req-star">*</span></label>
+            <input id="u-password" type="password" placeholder="••••••••" minlength="8" required />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn">+ إضافة مستخدم</button>
+          </div>
         </form>
         <div class="table-wrap">
           <table>
@@ -680,6 +933,6 @@
   </div>
 
   <script src="/assets/vendor/chart.umd.min.js"></script>
-  <script src="/portal/app.js?v=20261210b"></script>
+  <script src="/portal/app.js?v=20261210c"></script>
 </body>
 </html>
