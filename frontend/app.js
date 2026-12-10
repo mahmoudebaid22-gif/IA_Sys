@@ -2207,20 +2207,142 @@
         const tr = document.createElement("tr");
         tr.append(cell(u.id), cell(u.username), cell(u.display_name), cell(u.role_key), cell(u.scope_mode), cell(u.is_active ? "Active" : "Disabled"));
         const td = document.createElement("td");
+        td.className = "td-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-sec btn-sm";
+        editBtn.textContent = "تعديل";
+        editBtn.onclick = async () => {
+          const curFacId = u.allowed_factory_ids && u.allowed_factory_ids.length ? String(u.allowed_factory_ids[0]) : "";
+          const curDeptId = u.allowed_department_ids && u.allowed_department_ids.length ? String(u.allowed_department_ids[0]) : "";
+          const vals = await openFormModal({
+            title: `تعديل بيانات المستخدم (${u.username})`,
+            subtitle: "اترك خانة كلمة المرور فارغة إذا لم ترد تغييرها",
+            fields: [
+              { name: "display_name", label: "الاسم المعروض", value: u.display_name || "", required: true },
+              { name: "email", label: "البريد الإلكتروني", type: "email", value: u.email || "" },
+              {
+                name: "role_key",
+                label: "الدور الوظيفي",
+                type: "select",
+                value: u.role_key,
+                required: true,
+                options: [
+                  { value: "auditee", label: "مُدقَّق عليه (auditee)" },
+                  { value: "auditor", label: "مراجع داخلي (auditor)" },
+                  { value: "quality_manager", label: "مدير الجودة (quality_manager)" },
+                  { value: "viewer", label: "مشاهد فقط (viewer)" },
+                  { value: "admin", label: "مدير النظام (admin)" },
+                ],
+              },
+              {
+                name: "scope_mode",
+                label: "نطاق الصلاحية",
+                type: "select",
+                value: u.scope_mode,
+                required: true,
+                options: [
+                  { value: "all", label: "كل المصانع والإدارات (all)" },
+                  { value: "factories", label: "مصنع محدد (factories)" },
+                  { value: "factory_dept", label: "مصنع وإدارة محددة (factory_dept)" },
+                ],
+              },
+              {
+                name: "factory_id",
+                label: "المصنع (عند اختيار factories أو factory_dept)",
+                type: "select",
+                value: curFacId,
+                options: [
+                  { value: "", label: "— غير محدد —" },
+                  ...cachedFactories.map((f) => ({ value: String(f.id), label: `${f.code} - ${f.name}` })),
+                ],
+              },
+              {
+                name: "department_id",
+                label: "الإدارة (عند اختيار factory_dept)",
+                type: "select",
+                value: curDeptId,
+                options: [
+                  { value: "", label: "— غير محدد —" },
+                  ...cachedDepartments.map((d) => ({ value: String(d.id), label: `${d.name} (F#${d.factory_id})` })),
+                ],
+              },
+              {
+                name: "password",
+                label: "كلمة مرور جديدة (اختياري)",
+                type: "password",
+                value: "",
+                placeholder: "اتركها فارغة لعدم التغيير (8 أحرف على الأقل)",
+                hint: "تُترك فارغة للإبقاء على كلمة المرور الحالية",
+              },
+            ],
+            submitText: "حفظ التعديلات",
+          });
+          if (!vals) return;
+          if (vals.password && vals.password.length < 8) {
+            showMsg("كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل.", true);
+            return;
+          }
+          const scopes = [];
+          if (vals.scope_mode === "factories" && vals.factory_id) {
+            scopes.push({ factory_id: Number(vals.factory_id), department_id: null });
+          } else if (vals.scope_mode === "factory_dept" && vals.factory_id && vals.department_id) {
+            scopes.push({ factory_id: Number(vals.factory_id), department_id: Number(vals.department_id) });
+          }
+          const payload = {
+            display_name: vals.display_name,
+            email: vals.email,
+            role_key: vals.role_key,
+            scope_mode: vals.scope_mode,
+            scopes,
+          };
+          if (vals.password) payload.password = vals.password;
+          try {
+            await apiFetch(`/api/v1/users/${u.id}`, {
+              method: "PATCH",
+              body: JSON.stringify(payload),
+            });
+            showMsg(`تم تحديث بيانات المستخدم ${u.username}`);
+            await loadUsers();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        td.appendChild(editBtn);
+
         const toggleBtn = document.createElement("button");
-        toggleBtn.className = u.is_active ? "btn btn-warn" : "btn btn-ok";
-        toggleBtn.textContent = u.is_active ? "Disable" : "Enable";
+        toggleBtn.className = u.is_active ? "btn btn-warn btn-sm" : "btn btn-ok btn-sm";
+        toggleBtn.textContent = u.is_active ? "تعطيل" : "تفعيل";
         toggleBtn.onclick = async () => {
           try {
             await apiFetch(`/api/v1/users/${u.id}`, {
               method: "PATCH",
               body: JSON.stringify({ is_active: !u.is_active }),
             });
-            showMsg(`Updated user #${u.id}`);
+            showMsg(`تم تحديث حالة المستخدم ${u.username}`);
             await loadUsers();
           } catch (e) { showMsg(e.message, true); }
         };
         td.appendChild(toggleBtn);
+
+        const isSelf = currentUser && Number(currentUser.id) === Number(u.id);
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-err btn-sm";
+        delBtn.textContent = "حذف";
+        delBtn.disabled = !!isSelf;
+        if (isSelf) delBtn.title = "لا يمكنك حذف حسابك الشخصي النشط";
+        delBtn.onclick = async () => {
+          const ok = await openConfirmModal({
+            title: "تأكيد حذف المستخدم",
+            message: `هل أنت متأكد من حذف المستخدم "${u.username}"؟ (إذا كان مرتبطاً بتوقيعات أو سجلات سابقة سيرفض النظام الحذف حفاظاً على سجل التدقيق).`,
+            confirmText: "حذف المستخدم",
+          });
+          if (!ok) return;
+          try {
+            await apiFetch(`/api/v1/users/${u.id}`, { method: "DELETE" });
+            showMsg(`تم حذف المستخدم ${u.username}`);
+            await loadUsers();
+          } catch (e) { showMsg(e.message, true); }
+        };
+        td.appendChild(delBtn);
         tr.appendChild(td);
         tb.appendChild(tr);
       });

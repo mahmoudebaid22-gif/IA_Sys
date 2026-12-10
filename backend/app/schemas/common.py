@@ -479,6 +479,7 @@ class UserUpdate(BaseModel):
     role_key: str | None = Field(default=None, pattern=r"^(admin|quality_manager|auditor|auditee|viewer)$")
     scope_mode: str | None = Field(default=None, pattern=r"^(all|factories|factory_dept)$")
     is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=200)
     scopes: list[ScopeAssignmentIn] | None = None
 
 

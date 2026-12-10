@@ -4,7 +4,22 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, get_db, record_audit_event, require_permission
 from backend.app.core.security import hash_secret
-from backend.app.models.entities import Department, Factory, User, UserScopeAssignment
+from backend.app.models.entities import (
+    AuditEvent,
+    AuditPlan,
+    AuditReopenLog,
+    AuditSignature,
+    AuditSignatureHistory,
+    AuditorCertificate,
+    CapaAction,
+    CapaActionItem,
+    Department,
+    Factory,
+    RevokedToken,
+    StoredFile,
+    User,
+    UserScopeAssignment,
+)
 from backend.app.schemas.common import ScopeAssignmentIn, UserCreate, UserProfileOut, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -137,31 +152,42 @@ def update_user(
     if int(target.organization_id) != int(current_user.organization_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Resource is outside your authorized scope.")
 
+    changed_fields: list[str] = []
     if payload.display_name is not None:
         target.display_name = payload.display_name.strip()
+        changed_fields.append("display_name")
     if payload.email is not None:
         target.email = payload.email.strip()
+        changed_fields.append("email")
     if payload.role_key is not None:
         target.role_key = payload.role_key
+        changed_fields.append("role_key")
     if payload.scope_mode is not None:
         target.scope_mode = payload.scope_mode
+        changed_fields.append("scope_mode")
     if payload.is_active is not None:
         target.is_active = payload.is_active
+        changed_fields.append("is_active")
+    if payload.password is not None:
+        target.password_hash = hash_secret(payload.password)
+        changed_fields.append("password")
 
     if payload.scopes is not None:
         validated_scopes = _validate_scopes(db, organization_id=current_user.organization_id, scopes=payload.scopes)
         db.execute(delete(UserScopeAssignment).where(UserScopeAssignment.user_id == target.id))
         for fac_id, dept_id in validated_scopes:
             db.add(UserScopeAssignment(user_id=target.id, factory_id=fac_id, department_id=dept_id))
+        changed_fields.append("scopes")
 
     record_audit_event(
         db,
         organization_id=current_user.organization_id,
         actor_user_id=current_user.id,
-        action="UPDATE_USER",
+        action="USER_UPDATED",
         entity_type="user",
         entity_id=target.id,
         details={
+            "changed_fields": changed_fields,
             "role_key": target.role_key,
             "scope_mode": target.scope_mode,
             "is_active": target.is_active,
@@ -170,3 +196,66 @@ def update_user(
     db.commit()
     db.refresh(target)
     return _to_profile(target)
+
+
+def _user_has_historical_references(db: Session, user_id: int) -> bool:
+    checks = (
+        select(AuditSignature.id).where(AuditSignature.signer_user_id == user_id).limit(1),
+        select(AuditSignatureHistory.id).where(AuditSignatureHistory.signer_user_id == user_id).limit(1),
+        select(AuditReopenLog.id).where(AuditReopenLog.reopened_by_user_id == user_id).limit(1),
+        select(AuditPlan.id).where(AuditPlan.approved_by_user_id == user_id).limit(1),
+        select(CapaAction.id).where(CapaAction.owner_user_id == user_id).limit(1),
+        select(CapaAction.id).where(CapaAction.voe_verified_by_user_id == user_id).limit(1),
+        select(CapaActionItem.id).where(CapaActionItem.assignee_user_id == user_id).limit(1),
+        select(StoredFile.id).where(StoredFile.uploaded_by_user_id == user_id).limit(1),
+        select(AuditorCertificate.id).where(AuditorCertificate.uploaded_by_user_id == user_id).limit(1),
+        select(AuditEvent.id).where(AuditEvent.actor_user_id == user_id).limit(1),
+        select(RevokedToken.id).where(RevokedToken.user_id == user_id).limit(1),
+    )
+    for stmt in checks:
+        if db.execute(stmt).scalar_one_or_none() is not None:
+            return True
+    return False
+
+
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(
+    user_id: int,
+    current_user: AuthenticatedUser = Depends(require_permission("user.manage")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if int(target.organization_id) != int(current_user.organization_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Resource is outside your authorized scope.")
+    if int(target.id) == int(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="لا يمكنك حذف حسابك الشخصي النشط (Cannot delete your own active account).",
+        )
+    if _user_has_historical_references(db, target.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "لا يمكن حذف مستخدم مرتبط بسجلات أو توقيعات سابقة حفاظاً على سجل التدقيق — "
+                "استخدم زر تعطيل (Disable) بدلاً من الحذف."
+            ),
+        )
+
+    deleted_id = target.id
+    deleted_username = target.username
+    deleted_role = target.role_key
+    db.delete(target)
+    db.flush()
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        action="USER_DELETED",
+        entity_type="user",
+        entity_id=deleted_id,
+        details={"username": deleted_username, "role_key": deleted_role},
+    )
+    db.commit()
+    return None
