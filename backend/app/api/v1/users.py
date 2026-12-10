@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import AuthenticatedUser, get_db, record_audit_event, require_permission
@@ -152,6 +152,40 @@ def update_user(
     if int(target.organization_id) != int(current_user.organization_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Resource is outside your authorized scope.")
 
+    if int(target.id) == int(current_user.id) and payload.is_active is False:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="لا يمكنك تعطيل حسابك الشخصي النشط (Cannot disable your own active account).",
+        )
+    if int(target.id) == int(current_user.id) and payload.role_key is not None and payload.role_key != target.role_key:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="لا يمكنك تغيير دور حسابك الشخصي بنفسك (Cannot change your own role).",
+        )
+
+    will_lose_admin = (
+        target.role_key == "admin"
+        and target.is_active
+        and (
+            payload.is_active is False
+            or (payload.role_key is not None and payload.role_key != "admin")
+        )
+    )
+    if will_lose_admin:
+        other_active_admins = db.execute(
+            select(func.count(User.id)).where(
+                User.organization_id == target.organization_id,
+                User.role_key == "admin",
+                User.is_active.is_(True),
+                User.id != target.id,
+            )
+        ).scalar_one()
+        if int(other_active_admins) < 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="لا يمكن تعطيل أو تغيير دور آخر مدير نظام نشط في المؤسسة (Cannot remove the last active admin).",
+            )
+
     changed_fields: list[str] = []
     if payload.display_name is not None:
         target.display_name = payload.display_name.strip()
@@ -234,6 +268,20 @@ def delete_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="لا يمكنك حذف حسابك الشخصي النشط (Cannot delete your own active account).",
         )
+    if target.role_key == "admin" and target.is_active:
+        other_active_admins = db.execute(
+            select(func.count(User.id)).where(
+                User.organization_id == target.organization_id,
+                User.role_key == "admin",
+                User.is_active.is_(True),
+                User.id != target.id,
+            )
+        ).scalar_one()
+        if int(other_active_admins) < 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="لا يمكن حذف آخر مدير نظام نشط في المؤسسة (Cannot delete the last active admin).",
+            )
     if _user_has_historical_references(db, target.id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -2308,9 +2308,12 @@
         };
         td.appendChild(editBtn);
 
+        const isSelf = currentUser && Number(currentUser.id) === Number(u.id);
         const toggleBtn = document.createElement("button");
         toggleBtn.className = u.is_active ? "btn btn-warn btn-sm" : "btn btn-ok btn-sm";
         toggleBtn.textContent = u.is_active ? "تعطيل" : "تفعيل";
+        toggleBtn.disabled = !!isSelf;
+        if (isSelf) toggleBtn.title = "لا يمكنك تعطيل حسابك الشخصي النشط";
         toggleBtn.onclick = async () => {
           try {
             await apiFetch(`/api/v1/users/${u.id}`, {
@@ -2323,7 +2326,6 @@
         };
         td.appendChild(toggleBtn);
 
-        const isSelf = currentUser && Number(currentUser.id) === Number(u.id);
         const delBtn = document.createElement("button");
         delBtn.className = "btn btn-err btn-sm";
         delBtn.textContent = "حذف";
